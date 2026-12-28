@@ -27,6 +27,8 @@ import {
 import { applyImageFallback, formatPKR } from '../data/catalog';
 import {
   MAX_STRIKES,
+  buildDirectTeamInviteUrl,
+  createInviteToken,
   formatDutyWindow,
   formatSlaCountdown,
   isMemberOnDuty,
@@ -128,6 +130,14 @@ export function TeamBuildingPanel({
   const [allDay, setAllDay] = useState(false);
   const [error, setError] = useState('');
   const [lastInviteLink, setLastInviteLink] = useState('');
+  const [lastInvitedInfo, setLastInvitedInfo] = useState<{
+    name: string;
+    email: string;
+    roleLabel: string;
+    dutyText: string;
+    url: string;
+  } | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [chatDraftById, setChatDraftById] = useState<Record<string, string>>({});
   const [now, setNow] = useState(() => Date.now());
 
@@ -136,25 +146,25 @@ export function TeamBuildingPanel({
     return () => window.clearInterval(t);
   }, []);
 
-  function buildDirectTeamInviteUrl(inviteEmail?: string) {
-    // External platforms (e.g., Google AI Studio) cannot be forcibly hijacked;
-    // this direct #team link routes straight into Big Bazaar Team Building inside the app URL.
-    const base =
-      typeof window !== 'undefined'
-        ? `${window.location.origin}${window.location.pathname}`
-        : '';
-    return inviteEmail ? `${base}#team?invite=${encodeURIComponent(inviteEmail)}` : `${base}#team`;
-  }
-
-  function handleCopyInviteLink(inviteEmail?: string) {
-    const url = buildDirectTeamInviteUrl(inviteEmail);
+  function handleCopyInviteLink(
+    memberOrEmail?: { email: string; inviteToken?: string } | string,
+    key = 'primary'
+  ) {
+    // External platforms like Google AI Studio cannot be force-redirected by
+    // third-party web apps due to browser security; zero-delay routing works
+    // directly on the Big Bazaar live URL / invite link.
+    const url = buildDirectTeamInviteUrl(memberOrEmail);
     setLastInviteLink(url);
     try {
       navigator.clipboard?.writeText(url);
     } catch {
       // Fallback gracefully
     }
-    onNotify?.(`Direct Team Building invite link copied: ${url}`, 'success');
+    setCopiedKey(key);
+    window.setTimeout(() => {
+      setCopiedKey((prev) => (prev === key ? null : prev));
+    }, 2000);
+    onNotify?.(`Direct invite link copied: ${url}`, 'success');
   }
 
   // Dedicated Employee Duty View — auto-opened on Employee login / #team route
@@ -390,18 +400,30 @@ export function TeamBuildingPanel({
       return;
     }
 
+    const inviteToken = createInviteToken(cleanEmail);
+    const cleanRole = roleLabel.trim() || 'Order Handler';
+    const dutyText = allDay ? '24 Hours (All Day)' : `${dutyStart} – ${dutyEnd}`;
+
     onAddMember({
       name: cleanName,
       email: cleanEmail,
-      roleLabel: roleLabel.trim() || 'Order Handler',
+      roleLabel: cleanRole,
       dutyStart,
       dutyEnd,
       allDay,
       active: true,
       aiCoverActive: false,
+      inviteToken,
     });
-    const inviteUrl = buildDirectTeamInviteUrl(cleanEmail);
+    const inviteUrl = buildDirectTeamInviteUrl({ email: cleanEmail, inviteToken });
     setLastInviteLink(inviteUrl);
+    setLastInvitedInfo({
+      name: cleanName,
+      email: cleanEmail,
+      roleLabel: cleanRole,
+      dutyText,
+      url: inviteUrl,
+    });
     setName('');
     setEmail('');
     setError('');
@@ -773,24 +795,66 @@ export function TeamBuildingPanel({
             <p className="sm:col-span-12 text-xs font-semibold text-[#DC2626]">{error}</p>
           )}
 
-          <div className="sm:col-span-12 rounded-xl bg-red-50/70 border border-red-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="min-w-0 flex-1">
-              <span className="font-bold text-red-900 block">
-                Direct Team Building Invite Link (<code className="text-[#DC2626]">#team</code>)
-              </span>
-              <span className="text-[11px] text-gray-600 truncate block">
-                {lastInviteLink || buildDirectTeamInviteUrl()}
-              </span>
+          <div className="sm:col-span-12 rounded-xl bg-red-50/70 border border-red-200 px-3.5 py-3 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <span className="font-bold text-red-900 flex items-center gap-1.5 flex-wrap">
+                  <span>
+                    {lastInvitedInfo
+                      ? `Instant Invite Ready — ${lastInvitedInfo.name} (${lastInvitedInfo.roleLabel})`
+                      : 'Direct Team Building Invite Link'}
+                  </span>
+                  <code className="text-[11px] text-[#DC2626] font-mono bg-white/80 px-1.5 py-0.5 rounded border border-red-200">
+                    #team?email=...
+                  </code>
+                </span>
+                {lastInvitedInfo && (
+                  <span className="text-[11px] text-red-800 block mt-0.5">
+                    {lastInvitedInfo.email} · Duty: {lastInvitedInfo.dutyText} — opens straight into EMPLOYEE Alerts on frame 1.
+                  </span>
+                )}
+                <span
+                  data-testid="direct-invite-url-preview"
+                  className="text-[11px] text-gray-700 font-mono break-all block mt-1 bg-white/80 border border-red-100 rounded-md px-2 py-1"
+                >
+                  {lastInvitedInfo?.url || lastInviteLink || buildDirectTeamInviteUrl()}
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid="copy-team-invite-link-button"
+                onClick={() =>
+                  handleCopyInviteLink(
+                    lastInvitedInfo
+                      ? {
+                          email: lastInvitedInfo.email,
+                          inviteToken:
+                            teamMembers.find(
+                              (tm) => tm.email.toLowerCase() === lastInvitedInfo.email
+                            )?.inviteToken || undefined,
+                        }
+                      : undefined,
+                    'primary'
+                  )
+                }
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold shrink-0 cursor-pointer"
+              >
+                {copiedKey === 'primary' ? (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copy Invite Link</span>
+                  </>
+                )}
+              </button>
             </div>
-            <button
-              type="button"
-              data-testid="copy-team-invite-link-button"
-              onClick={() => handleCopyInviteLink()}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white border border-red-200 hover:bg-red-50 text-[#DC2626] text-xs font-bold shrink-0 cursor-pointer"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>Copy Invite Link</span>
-            </button>
+            <p className="text-[11px] text-gray-600 leading-snug">
+              <strong>Note:</strong> External platforms like Google AI Studio cannot be force-redirected by third-party web apps due to browser security. Instant zero-delay onboarding works directly on the <strong>Big Bazaar</strong> live URL / invite link above.
+            </p>
           </div>
         </form>
       </div>
@@ -905,12 +969,22 @@ export function TeamBuildingPanel({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleCopyInviteLink(m.email)}
-                      title="Copy invite link"
+                      data-testid={`copy-invite-${m.email}`}
+                      onClick={() => handleCopyInviteLink(m, m.id)}
+                      title="Copy direct zero-delay invite link"
                       className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer border bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
                     >
-                      <Copy className="w-3 h-3" />
-                      Invite
+                      {copiedKey === m.id ? (
+                        <>
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Invite</span>
+                        </>
+                      )}
                     </button>
                     <button
                       type="button"

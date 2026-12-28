@@ -350,7 +350,7 @@ export function NotificationsDrawer({
                     <div className="rounded-lg bg-red-50/50 border border-red-100 p-2.5 space-y-1.5">
                       <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#DC2626]">
                         <Bot className="w-3 h-3" />
-                        Baba AI (بابا) Replies
+                        {isOwner ? 'Baba AI (بابا) Replies' : 'Support Replies'}
                       </span>
                       {a.aiReplies.map((msg) => (
                         <div key={msg.id} className="text-[11px] space-y-0.5">

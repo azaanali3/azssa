@@ -23,7 +23,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProductCard } from './components/ProductCard';
 import type { AppPreferences, SettingsTab } from './components/SettingsDrawer';
 import { Toast, type ToastState } from './components/Toast';
-import { TopOrderBanner } from './components/TopOrderBanner';
+import { NotificationsDrawer, TopOrderBanner } from './components/TopOrderBanner';
 import type { VoiceCallTarget } from './components/VoiceCallModal';
 import {
   ALI_BURST_MAX_ACTIONS,
@@ -51,9 +51,6 @@ const CoinCheckoutModal = lazy(() =>
 const FullOrderDetailsModal = lazy(() =>
   import('./components/FullOrderDetailsModal').then((m) => ({ default: m.FullOrderDetailsModal }))
 );
-const NotificationsDrawer = lazy(() =>
-  import('./components/TopOrderBanner').then((m) => ({ default: m.NotificationsDrawer }))
-);
 const PaidUnlockModal = lazy(() =>
   import('./components/PaidUnlockModal').then((m) => ({ default: m.PaidUnlockModal }))
 );
@@ -74,10 +71,12 @@ import {
   ORDER_SLA_MS,
   buildAiReply,
   buildConversationalSupportReply,
+  createInviteToken,
   isMemberOnDuty,
   pickHumanPacedDelayMs,
   pickOnDutyTeammate,
   playDutyAlarmBeep,
+  resolveSynchronousTeamEntry,
   type CallReviewStatus,
   type CobraResetLogEntry,
   type CobraSafetyStatus,
@@ -224,8 +223,38 @@ function MarketplaceApp() {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeSaleFilterId, setActiveSaleFilterId] = useState<string | null>(null);
 
-  const [verifiedEmail, setVerifiedEmail] = useState<string | null>(() =>
-    readStorage<string | null>(STORAGE_KEYS.verifiedEmail, null, LEGACY_KEYS.verifiedEmail)
+  // Synchronous frame-1 team entry resolution — matches signed-in or #team?email=...
+  // invite link BEFORE rendering the storefront (no setTimeout, no splash, no delay).
+  // External platforms like Google AI Studio cannot be force-redirected by third-party
+  // web apps due to browser security; direct zero-delay routing works inside Big Bazaar.
+  const initialTeamBootstrapRef = useRef<{
+    teamMembers: TeamMember[];
+    kickedEmails: string[];
+    resolution: ReturnType<typeof resolveSynchronousTeamEntry>;
+  } | null>(null);
+  if (initialTeamBootstrapRef.current === null) {
+    const bootTeam = readStorage<TeamMember[]>(STORAGE_KEYS.teamMembers, []);
+    const bootKicked = readStorage<string[]>(STORAGE_KEYS.kickedEmails, []);
+    const bootStoredEmail = readStorage<string | null>(
+      STORAGE_KEYS.verifiedEmail,
+      null,
+      LEGACY_KEYS.verifiedEmail
+    );
+    initialTeamBootstrapRef.current = {
+      teamMembers: bootTeam,
+      kickedEmails: bootKicked,
+      resolution: resolveSynchronousTeamEntry({
+        storedEmail: bootStoredEmail,
+        teamMembers: bootTeam,
+        kickedEmails: bootKicked,
+        ownerEmail: OWNER_EMAIL,
+      }),
+    };
+  }
+  const initialBoot = initialTeamBootstrapRef.current;
+
+  const [verifiedEmail, setVerifiedEmail] = useState<string | null>(
+    () => initialBoot.resolution.effectiveEmail
   );
   const [products, setProducts] = useState<Product[]>(() => loadInitialProducts());
   const [saleSlots, setSaleSlots] = useState<SaleSlot[]>(() => loadInitialSaleSlots());
@@ -281,9 +310,7 @@ function MarketplaceApp() {
       LEGACY_KEYS.shipping
     )
   );
-  const [teamMembers, setTeamMembers] = useState<TeamMember[]>(() =>
-    readStorage<TeamMember[]>(STORAGE_KEYS.teamMembers, [])
-  );
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>(() => initialBoot.teamMembers);
   const [orderAssignments, setOrderAssignments] = useState<OrderAssignment[]>(() =>
     readStorage<OrderAssignment[]>(STORAGE_KEYS.orderAssignments, [])
   );
@@ -326,9 +353,7 @@ function MarketplaceApp() {
   const [dutyAlarmSoundEnabled, setDutyAlarmSoundEnabled] = useState<boolean>(() =>
     readStorage<boolean>(STORAGE_KEYS.dutyAlarmSoundEnabled, true)
   );
-  const [kickedEmails, setKickedEmails] = useState<string[]>(() =>
-    readStorage<string[]>(STORAGE_KEYS.kickedEmails, [])
-  );
+  const [kickedEmails, setKickedEmails] = useState<string[]>(() => initialBoot.kickedEmails);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_KEYS.dockCollapsed);
@@ -343,9 +368,15 @@ function MarketplaceApp() {
 
   const [cartOpen, setCartOpen] = useState(false);
   const [cartStep, setCartStep] = useState<'cart' | 'checkout'>('cart');
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('coins');
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(
+    () => initialBoot.resolution.shouldAutoOpenOwnerTeam
+  );
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(() =>
+    initialBoot.resolution.shouldAutoOpenOwnerTeam ? 'team' : 'coins'
+  );
+  const [notificationsOpen, setNotificationsOpen] = useState<boolean>(
+    () => initialBoot.resolution.shouldAutoOpenEmployeeAlerts
+  );
   const [selectedCoinPack, setSelectedCoinPack] = useState<CoinPack | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [unlockModalPanel, setUnlockModalPanel] = useState<LockedPanelType | null>(null);
@@ -402,12 +433,13 @@ function MarketplaceApp() {
   const membershipOwned = isOwner || membership.active;
   const effectiveMembershipActive = membershipOwned && membershipModeActive;
 
-  // Recognized Team Mate (non-owner verified email inside Owner's team roster)
+  // Recognized Team Mate (non-owner, non-kicked verified email inside Owner's team roster)
   const currentTeamMate = useMemo(() => {
     if (!verifiedEmail || isOwner) return null;
     const normalized = verifiedEmail.trim().toLowerCase();
+    if (kickedEmails.some((e) => e.trim().toLowerCase() === normalized)) return null;
     return teamMembers.find((m) => m.email.toLowerCase() === normalized) || null;
-  }, [verifiedEmail, isOwner, teamMembers]);
+  }, [verifiedEmail, isOwner, teamMembers, kickedEmails]);
 
   // Targeted notifications: Owner sees all; Teammate sees only their own assigned orders
   const visibleAssignments = useMemo(() => {
@@ -587,25 +619,32 @@ function MarketplaceApp() {
     aliMetrics,
   ]);
 
-  // Direct #team hash routing inside the Big Bazaar app URL.
-  // Note: external apps (e.g., Google AI Studio) cannot be forcibly hijacked,
-  // so direct entry applies inside the Big Bazaar app URL/login.
+  // Live #team?email=...&invite=... hash routing inside the Big Bazaar app URL
+  // (initial frame-1 routing already happened synchronously before first render).
+  // Note: External platforms like Google AI Studio cannot be force-redirected by
+  // third-party web apps due to browser security; direct routing applies on Big Bazaar's URL.
   useEffect(() => {
-    function checkTeamHash() {
-      const hash = window.location.hash.toLowerCase();
-      if (hash.startsWith('#team')) {
-        if (isOwner) {
-          setSettingsTab('team');
-          setSettingsOpen(true);
-        } else if (currentTeamMate) {
-          setNotificationsOpen(true);
+    function handleTeamHashChange() {
+      const resolved = resolveSynchronousTeamEntry({
+        storedEmail: verifiedEmail,
+        teamMembers,
+        kickedEmails,
+        ownerEmail: OWNER_EMAIL,
+      });
+      if (!resolved.isTeamRoute) return;
+      if (resolved.shouldAutoOpenOwnerTeam) {
+        setSettingsTab('team');
+        setSettingsOpen(true);
+      } else if (resolved.matchedTeammate && resolved.shouldAutoOpenEmployeeAlerts) {
+        if (resolved.resolvedFromInviteLink && resolved.effectiveEmail) {
+          setVerifiedEmail(resolved.effectiveEmail);
         }
+        setNotificationsOpen(true);
       }
     }
-    checkTeamHash();
-    window.addEventListener('hashchange', checkTeamHash);
-    return () => window.removeEventListener('hashchange', checkTeamHash);
-  }, [isOwner, currentTeamMate]);
+    window.addEventListener('hashchange', handleTeamHashChange);
+    return () => window.removeEventListener('hashchange', handleTeamHashChange);
+  }, [verifiedEmail, teamMembers, kickedEmails]);
 
   // Monitor active on-duty Employee presence (visibilitychange / window blur)
   // with a 2-second grace debounce before triggering the Owner's Duty Absence Alarm.
@@ -1134,14 +1173,19 @@ function MarketplaceApp() {
 
   function handleAddTeamMember(member: Omit<TeamMember, 'id' | 'addedAt'>) {
     if (!isOwner) return;
+    const cleanEmail = member.email.trim().toLowerCase();
     const newMember: TeamMember = {
       ...member,
-      email: member.email.trim().toLowerCase(),
+      email: cleanEmail,
+      inviteToken: member.inviteToken || createInviteToken(cleanEmail),
       id: `tm_${Date.now()}`,
       addedAt: new Date().toISOString(),
     };
     setTeamMembers((prev) => [newMember, ...prev]);
-    notify(`Added ${newMember.name} (${newMember.roleLabel}) to Big Bazaar team.`, 'success');
+    notify(
+      `Added ${newMember.name} (${newMember.roleLabel}). Direct zero-delay invite link is ready to copy.`,
+      'success'
+    );
   }
 
   function handleAddSampleRoster() {
@@ -1156,6 +1200,7 @@ function MarketplaceApp() {
         dutyEnd: '23:59',
         allDay: true,
         active: true,
+        inviteToken: createInviteToken('azan@bigbazaar.pk'),
         addedAt: new Date().toISOString(),
       },
       {
@@ -1167,6 +1212,7 @@ function MarketplaceApp() {
         dutyEnd: '17:00',
         allDay: false,
         active: true,
+        inviteToken: createInviteToken('ali@bigbazaar.pk'),
         addedAt: new Date().toISOString(),
       },
       {
@@ -1178,6 +1224,7 @@ function MarketplaceApp() {
         dutyEnd: '01:00',
         allDay: false,
         active: true,
+        inviteToken: createInviteToken('abbas@bigbazaar.pk'),
         addedAt: new Date().toISOString(),
       },
     ];
@@ -2857,25 +2904,24 @@ function MarketplaceApp() {
         }
       />
 
-      {notificationsOpen && (
-        <Suspense fallback={null}>
-          <NotificationsDrawer
-            open={notificationsOpen}
-            onClose={() => setNotificationsOpen(false)}
-            isOwner={isOwner}
-            isEmployee={Boolean(currentTeamMate) && !isOwner}
-            currentTeamMate={currentTeamMate}
-            teamMembers={teamMembers}
-            assignments={visibleAssignments}
-            pendingReportsCount={isOwner ? pendingReportsCount : 0}
-            onOpenOrder={(assignment) => setOpenOrderAssignmentId(assignment.id)}
-            onMarkDone={handleMarkOrderDone}
-            onOpenTeamPanel={() => openSettings('team')}
-            onTriggerEmployeeAway={handleTriggerEmployeeAway}
-            onReturnEmployeeToDuty={handleReturnEmployeeToDuty}
-            onSubmitSickReport={handleSubmitSickReport}
-          />
-        </Suspense>
+      {/* Rendered eagerly (no Suspense) so matched EMPLOYEE invite links land directly on frame 1 */}
+      {notificationsOpen && (isOwner || Boolean(currentTeamMate)) && (
+        <NotificationsDrawer
+          open={notificationsOpen}
+          onClose={() => setNotificationsOpen(false)}
+          isOwner={isOwner}
+          isEmployee={Boolean(currentTeamMate) && !isOwner}
+          currentTeamMate={currentTeamMate}
+          teamMembers={teamMembers}
+          assignments={visibleAssignments}
+          pendingReportsCount={isOwner ? pendingReportsCount : 0}
+          onOpenOrder={(assignment) => setOpenOrderAssignmentId(assignment.id)}
+          onMarkDone={handleMarkOrderDone}
+          onOpenTeamPanel={() => openSettings('team')}
+          onTriggerEmployeeAway={handleTriggerEmployeeAway}
+          onReturnEmployeeToDuty={handleReturnEmployeeToDuty}
+          onSubmitSickReport={handleSubmitSickReport}
+        />
       )}
 
       {openOrderAssignmentId && (

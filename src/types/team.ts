@@ -16,6 +16,7 @@ export interface TeamMember {
   aiCoverActive?: boolean;
   strikes?: number;
   steppedAway?: boolean;
+  inviteToken?: string;
   addedAt: string;
 }
 
@@ -341,3 +342,241 @@ export function formatSlaCountdown(ms: number): string {
   const secs = totalSec % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
+
+/**
+ * Generates a short URL-safe invite token for a Big Bazaar teammate.
+ */
+export function createInviteToken(seed?: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  const timePart = Date.now().toString(36).slice(-4);
+  const seedPart = seed
+    ? seed
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '')
+        .slice(0, 3)
+    : '';
+  return `bb_${seedPart}${timePart}${rand}`.slice(0, 16);
+}
+
+/**
+ * Builds a copyable Direct Invite Link pointing straight into Big Bazaar's
+ * `#team` zero-delay onboarding route.
+ *
+ * Security note: External platforms like Google AI Studio cannot be
+ * force-redirected by third-party web apps due to browser security;
+ * direct zero-delay routing works on the Big Bazaar live URL / invite link.
+ */
+export function buildDirectTeamInviteUrl(
+  memberOrEmail?: { email: string; inviteToken?: string } | string
+): string {
+  const base =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname}`
+      : '';
+  if (!memberOrEmail) return `${base}#team`;
+  if (typeof memberOrEmail === 'string') {
+    const clean = memberOrEmail.trim().toLowerCase();
+    return clean ? `${base}#team?email=${encodeURIComponent(clean)}` : `${base}#team`;
+  }
+  const cleanEmail = memberOrEmail.email.trim().toLowerCase();
+  const params = new URLSearchParams();
+  if (cleanEmail) params.set('email', cleanEmail);
+  if (memberOrEmail.inviteToken) params.set('invite', memberOrEmail.inviteToken);
+  const qs = params.toString();
+  return qs ? `${base}#team?${qs}` : `${base}#team`;
+}
+
+export interface ParsedTeamRoute {
+  isTeamRoute: boolean;
+  email: string | null;
+  inviteToken: string | null;
+}
+
+/**
+ * Synchronously parses `#team?email=...&invite=...` (and legacy
+ * `#team?invite=email@...` or `?team=1&email=...`) from the current URL.
+ */
+export function parseTeamRouteFromLocation(
+  loc: Pick<Location, 'hash' | 'search'> | undefined = typeof window !== 'undefined'
+    ? window.location
+    : undefined
+): ParsedTeamRoute {
+  if (!loc) {
+    return { isTeamRoute: false, email: null, inviteToken: null };
+  }
+  const rawHash = loc.hash || '';
+  const hashLower = rawHash.toLowerCase();
+  const isHashTeam = hashLower === '#team' || hashLower.startsWith('#team?') || hashLower.startsWith('#team/');
+  const hashQueryIdx = rawHash.indexOf('?');
+  const hashParams = new URLSearchParams(hashQueryIdx >= 0 ? rawHash.slice(hashQueryIdx + 1) : '');
+  const searchParams = new URLSearchParams(loc.search || '');
+  const isSearchTeam =
+    searchParams.get('team') === '1' ||
+    searchParams.get('team') === 'true' ||
+    searchParams.has('invite');
+
+  const isTeamRoute = isHashTeam || isSearchTeam;
+  if (!isTeamRoute) {
+    return { isTeamRoute: false, email: null, inviteToken: null };
+  }
+
+  const rawEmail = (hashParams.get('email') || searchParams.get('email') || '').trim().toLowerCase();
+  const rawInvite = (hashParams.get('invite') || searchParams.get('invite') || '').trim();
+
+  // Support legacy links where `invite` carried the teammate's email directly
+  if (!rawEmail && rawInvite.includes('@')) {
+    return {
+      isTeamRoute: true,
+      email: rawInvite.toLowerCase(),
+      inviteToken: null,
+    };
+  }
+
+  return {
+    isTeamRoute: true,
+    email: rawEmail || null,
+    inviteToken: rawInvite || null,
+  };
+}
+
+export interface SyncTeamEntryResolution {
+  effectiveEmail: string | null;
+  matchedTeammate: TeamMember | null;
+  isTeamRoute: boolean;
+  isKickedAttempt: boolean;
+  shouldAutoOpenEmployeeAlerts: boolean;
+  shouldAutoOpenOwnerTeam: boolean;
+  resolvedFromInviteLink: boolean;
+}
+
+/**
+ * Pure synchronous resolver executed BEFORE the first React render so matched
+ * teammates land directly in the EMPLOYEE view (Alerts / assigned duty view)
+ * on frame 1 with zero splash screen, timer, or transition delay.
+ *
+ * Security invariant: URL query/hash parameters can NEVER grant OWNER access;
+ * only a real stored Owner email matches `ownerEmail`.
+ */
+export function resolveSynchronousTeamEntry(params: {
+  storedEmail: string | null;
+  teamMembers: TeamMember[];
+  kickedEmails: string[];
+  ownerEmail: string;
+  location?: Pick<Location, 'hash' | 'search'>;
+}): SyncTeamEntryResolution {
+  const { storedEmail, teamMembers, kickedEmails, ownerEmail, location } = params;
+  const ownerNorm = ownerEmail.trim().toLowerCase();
+  const storedNorm = storedEmail ? storedEmail.trim().toLowerCase() : null;
+  const kickedSet = new Set(kickedEmails.map((e) => e.trim().toLowerCase()));
+  const route = parseTeamRouteFromLocation(location);
+
+  // 1. Preserve verified Owner session — never downgrade or escalate via URL
+  if (storedNorm === ownerNorm) {
+    return {
+      effectiveEmail: storedEmail,
+      matchedTeammate: null,
+      isTeamRoute: route.isTeamRoute,
+      isKickedAttempt: false,
+      shouldAutoOpenEmployeeAlerts: false,
+      shouldAutoOpenOwnerTeam: route.isTeamRoute,
+      resolvedFromInviteLink: false,
+    };
+  }
+
+  // 2. Direct invite link matching (#team?email=...&invite=... or token-only)
+  if (route.isTeamRoute && (route.email || route.inviteToken)) {
+    // Reject any attempt to impersonate OWNER_EMAIL via invite URL
+    if (route.email && route.email === ownerNorm) {
+      return {
+        effectiveEmail: storedEmail,
+        matchedTeammate: null,
+        isTeamRoute: true,
+        isKickedAttempt: false,
+        shouldAutoOpenEmployeeAlerts: false,
+        shouldAutoOpenOwnerTeam: false,
+        resolvedFromInviteLink: false,
+      };
+    }
+
+    if (route.email && kickedSet.has(route.email)) {
+      return {
+        effectiveEmail: null,
+        matchedTeammate: null,
+        isTeamRoute: true,
+        isKickedAttempt: true,
+        shouldAutoOpenEmployeeAlerts: false,
+        shouldAutoOpenOwnerTeam: false,
+        resolvedFromInviteLink: false,
+      };
+    }
+
+    const matchedByInvite = teamMembers.find((m) => {
+      const mEmail = m.email.trim().toLowerCase();
+      if (kickedSet.has(mEmail)) return false;
+      if (route.email && mEmail === route.email) {
+        // If both teammate and link carry an invite token, verify they match
+        if (m.inviteToken && route.inviteToken) {
+          return m.inviteToken === route.inviteToken;
+        }
+        return true;
+      }
+      if (!route.email && route.inviteToken && m.inviteToken) {
+        return m.inviteToken === route.inviteToken;
+      }
+      return false;
+    });
+
+    if (matchedByInvite) {
+      return {
+        effectiveEmail: matchedByInvite.email,
+        matchedTeammate: matchedByInvite,
+        isTeamRoute: true,
+        isKickedAttempt: false,
+        shouldAutoOpenEmployeeAlerts: true,
+        shouldAutoOpenOwnerTeam: false,
+        resolvedFromInviteLink: true,
+      };
+    }
+  }
+
+  // 3. Previously signed-in roster teammate -> land straight in EMPLOYEE view on frame 1
+  if (storedNorm && !kickedSet.has(storedNorm)) {
+    const matchedStored = teamMembers.find((m) => m.email.trim().toLowerCase() === storedNorm);
+    if (matchedStored) {
+      return {
+        effectiveEmail: matchedStored.email,
+        matchedTeammate: matchedStored,
+        isTeamRoute: route.isTeamRoute,
+        isKickedAttempt: false,
+        shouldAutoOpenEmployeeAlerts: true,
+        shouldAutoOpenOwnerTeam: false,
+        resolvedFromInviteLink: false,
+      };
+    }
+  }
+
+  // 4. Kicked stored email loses access immediately
+  if (storedNorm && kickedSet.has(storedNorm)) {
+    return {
+      effectiveEmail: null,
+      matchedTeammate: null,
+      isTeamRoute: route.isTeamRoute,
+      isKickedAttempt: true,
+      shouldAutoOpenEmployeeAlerts: false,
+      shouldAutoOpenOwnerTeam: false,
+      resolvedFromInviteLink: false,
+    };
+  }
+
+  // 5. Regular shopper / guest (PEOPLE PERSON)
+  return {
+    effectiveEmail: storedEmail,
+    matchedTeammate: null,
+    isTeamRoute: route.isTeamRoute,
+    isKickedAttempt: false,
+    shouldAutoOpenEmployeeAlerts: false,
+    shouldAutoOpenOwnerTeam: false,
+    resolvedFromInviteLink: false,
+  };
+}
+
