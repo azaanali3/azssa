@@ -19,6 +19,7 @@ import {
   MEMBERSHIP_COIN_COST,
   type MembershipState,
 } from './components/MembershipCard';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProductCard } from './components/ProductCard';
 import type { AppPreferences, SettingsTab } from './components/SettingsDrawer';
 import { Toast, type ToastState } from './components/Toast';
@@ -2324,7 +2325,7 @@ function MarketplaceApp() {
     : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4';
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-[#111827] flex flex-col pb-[68px] md:pb-0">
+    <div className="min-h-screen bg-[#FAFAFA] text-[#111827] flex flex-col overflow-x-clip pb-[calc(70px+env(safe-area-inset-bottom))] md:pb-0">
       <Header
         activeTab={activeTab}
         onSelectTab={jumpToSection}
@@ -2927,6 +2928,7 @@ function MarketplaceApp() {
         </Suspense>
       )}
 
+      <OfflineIndicator />
       <Toast toast={toast} onDismiss={() => setToast(null)} />
     </div>
   );

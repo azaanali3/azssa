@@ -38,6 +38,12 @@ interface AliAiPanelProps {
   onSimulateRequestBurst: () => void;
   onRotateTokenAndUnlock: () => void;
   onClearLogs: () => void;
+  connectedStats?: {
+    productsCount: number;
+    activeOrdersCount: number;
+    activeTeamCount: number;
+    activeSalesCount: number;
+  };
 }
 
 type LogFilter = 'all' | 'lag' | 'security' | 'restart';
@@ -71,6 +77,7 @@ export function AliAiPanel({
   onSimulateRequestBurst,
   onRotateTokenAndUnlock,
   onClearLogs,
+  connectedStats,
 }: AliAiPanelProps) {
   const [filter, setFilter] = useState<LogFilter>('all');
   const [confirmReload, setConfirmReload] = useState(false);
@@ -270,6 +277,57 @@ export function AliAiPanel({
           </span>
         </div>
       </div>
+
+      {/* Connected Live Store Counters */}
+      {connectedStats && (
+        <div
+          data-testid="ali-connected-counters"
+          className="bg-white rounded-xl border border-gray-200 p-3.5"
+        >
+          <div className="flex items-center justify-between gap-2 mb-2.5">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
+              Connected Live Store Counters
+            </span>
+            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-red-50 text-[#DC2626]">
+              Live Sync
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="rounded-lg bg-[#FAFAFA] border border-gray-100 px-3 py-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-500 block">
+                Products Live
+              </span>
+              <span className="font-display text-lg font-extrabold text-gray-900 tabular-nums">
+                {connectedStats.productsCount}
+              </span>
+            </div>
+            <div className="rounded-lg bg-[#FAFAFA] border border-gray-100 px-3 py-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-500 block">
+                Active Orders
+              </span>
+              <span className="font-display text-lg font-extrabold text-[#DC2626] tabular-nums">
+                {connectedStats.activeOrdersCount}
+              </span>
+            </div>
+            <div className="rounded-lg bg-[#FAFAFA] border border-gray-100 px-3 py-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-500 block">
+                Active Team
+              </span>
+              <span className="font-display text-lg font-extrabold text-gray-900 tabular-nums">
+                {connectedStats.activeTeamCount}
+              </span>
+            </div>
+            <div className="rounded-lg bg-[#FAFAFA] border border-gray-100 px-3 py-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-500 block">
+                Live Sales
+              </span>
+              <span className="font-display text-lg font-extrabold text-[#DC2626] tabular-nums">
+                {connectedStats.activeSalesCount}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Two-Column Controls: Lag Recovery & Client-Safe Security Defense */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

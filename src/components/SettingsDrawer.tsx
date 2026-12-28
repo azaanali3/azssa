@@ -663,6 +663,12 @@ export function SettingsDrawer({
               onSimulateRequestBurst={onAliSimulateRequestBurst}
               onRotateTokenAndUnlock={onAliRotateTokenAndUnlock}
               onClearLogs={onAliClearLogs}
+              connectedStats={{
+                productsCount: products.length,
+                activeOrdersCount: orderAssignments.filter((a) => a.status === 'active').length,
+                activeTeamCount: teamMembers.filter((m) => m.active).length,
+                activeSalesCount: saleSlots.filter((s) => s.active && s.percent > 0).length,
+              }}
             />
           )}
 

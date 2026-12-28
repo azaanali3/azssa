@@ -54,7 +54,7 @@ export function LeftActionDock({
       <aside
         aria-label={isOwner ? 'Owner dock (collapsed)' : 'Employee alerts dock (collapsed)'}
         data-testid="left-action-dock-collapsed"
-        className="fixed left-0 bottom-[22%] z-[38] flex flex-col items-start gap-2"
+        className="fixed left-0 bottom-[78px] md:bottom-[22%] z-[38] flex flex-col items-start gap-2"
       >
         <button
           type="button"
@@ -79,7 +79,7 @@ export function LeftActionDock({
     <aside
       aria-label={isOwner ? 'Owner Alerts and Settings dock' : 'Employee Alerts dock'}
       data-testid="left-action-dock"
-      className="fixed left-2 sm:left-3 md:left-4 bottom-[20%] md:bottom-[22%] z-[38] flex items-center gap-2"
+      className="fixed left-2 sm:left-3 md:left-4 bottom-[76px] md:bottom-[22%] z-[38] flex items-center gap-2 max-w-[calc(100vw-16px)]"
     >
       <div className="bg-white border border-gray-200 rounded-2xl shadow-lg p-1.5 flex flex-col items-center gap-1 w-[68px]">
         {/* Alerts — shown to BOTH Owner and Employees */}

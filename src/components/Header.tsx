@@ -12,6 +12,7 @@ import { applyImageFallback, formatPKR } from '../data/catalog';
 import { getSmartSuggestions } from '../data/search';
 import type { AppTab, Product, SaleSlot } from '../types/marketplace';
 import { computeProductSaleBreakdown } from '../utils/sales';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
   activeTab: AppTab;
@@ -290,6 +291,8 @@ export function Header({
             {!sellerVerified && <Lock className="w-3.5 h-3.5 text-gray-400" />}
             <span>Sell</span>
           </button>
+
+          <PWAInstallButton />
 
           <button
             type="button"

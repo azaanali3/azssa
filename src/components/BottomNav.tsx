@@ -31,7 +31,7 @@ export function BottomNav({
   return (
     <nav
       aria-label="Mobile navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[58px] bg-white/95 backdrop-blur-md border-t border-gray-200 grid grid-cols-5 items-center"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-40 min-h-[58px] pb-[env(safe-area-inset-bottom)] bg-white/95 backdrop-blur-md border-t border-gray-200 grid grid-cols-5 items-center"
     >
       {items.map(({ id, label, icon: Icon, action }) => {
         const active = activeTab === id;
