@@ -71,7 +71,9 @@ import {
   ORDER_SLA_MS,
   buildAiReply,
   buildConversationalSupportReply,
+  buildDirectTeamInviteUrl,
   createInviteToken,
+  formatDutyWindow,
   isMemberOnDuty,
   pickHumanPacedDelayMs,
   pickOnDutyTeammate,
@@ -83,6 +85,7 @@ import {
   type DutyAlarmLogEntry,
   type OrderAssignment,
   type SickReport,
+  type TeamInviteRecord,
   type TeamMember,
   type VoiceCallLog,
 } from './types/team';
@@ -134,6 +137,7 @@ const STORAGE_KEYS = {
   reviews: 'big_bazaar_reviews_v1',
   shipping: 'big_bazaar_shipping_v1',
   teamMembers: 'big_bazaar_team_v1',
+  teamInvites: 'big_bazaar_team_invites_v1',
   orderAssignments: 'big_bazaar_order_sla_v1',
   sickReports: 'big_bazaar_sick_reports_v1',
   staffShortageAi: 'big_bazaar_staff_shortage_ai_v1',
@@ -229,26 +233,58 @@ function MarketplaceApp() {
   // web apps due to browser security; direct zero-delay routing works inside Big Bazaar.
   const initialTeamBootstrapRef = useRef<{
     teamMembers: TeamMember[];
+    teamInvites: TeamInviteRecord[];
     kickedEmails: string[];
     resolution: ReturnType<typeof resolveSynchronousTeamEntry>;
   } | null>(null);
   if (initialTeamBootstrapRef.current === null) {
-    const bootTeam = readStorage<TeamMember[]>(STORAGE_KEYS.teamMembers, []);
+    const bootTeamRaw = readStorage<TeamMember[]>(STORAGE_KEYS.teamMembers, []);
+    const bootInvitesRaw = readStorage<TeamInviteRecord[]>(STORAGE_KEYS.teamInvites, []);
     const bootKicked = readStorage<string[]>(STORAGE_KEYS.kickedEmails, []);
     const bootStoredEmail = readStorage<string | null>(
       STORAGE_KEYS.verifiedEmail,
       null,
       LEGACY_KEYS.verifiedEmail
     );
+    const resolution = resolveSynchronousTeamEntry({
+      storedEmail: bootStoredEmail,
+      teamMembers: bootTeamRaw,
+      teamInvites: bootInvitesRaw,
+      kickedEmails: bootKicked,
+      ownerEmail: OWNER_EMAIL,
+    });
+
+    let bootTeam = bootTeamRaw;
+    let bootInvites = bootInvitesRaw;
+    if (resolution.shouldMarkJoined && resolution.matchedTeammate) {
+      const joinedIso = new Date().toISOString();
+      const targetId = resolution.matchedTeammate.id;
+      const targetEmail = resolution.matchedTeammate.email.trim().toLowerCase();
+      bootTeam = bootTeamRaw.map((m) =>
+        m.id === targetId
+          ? {
+              ...m,
+              inviteStatus: 'joined',
+              joinedAt: m.joinedAt || joinedIso,
+            }
+          : m
+      );
+      bootInvites = bootInvitesRaw.map((inv) =>
+        inv.memberId === targetId || inv.email.trim().toLowerCase() === targetEmail
+          ? {
+              ...inv,
+              status: 'joined',
+              joinedAt: inv.joinedAt || joinedIso,
+            }
+          : inv
+      );
+    }
+
     initialTeamBootstrapRef.current = {
       teamMembers: bootTeam,
+      teamInvites: bootInvites,
       kickedEmails: bootKicked,
-      resolution: resolveSynchronousTeamEntry({
-        storedEmail: bootStoredEmail,
-        teamMembers: bootTeam,
-        kickedEmails: bootKicked,
-        ownerEmail: OWNER_EMAIL,
-      }),
+      resolution,
     };
   }
   const initialBoot = initialTeamBootstrapRef.current;
@@ -311,6 +347,7 @@ function MarketplaceApp() {
     )
   );
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>(() => initialBoot.teamMembers);
+  const [teamInvites, setTeamInvites] = useState<TeamInviteRecord[]>(() => initialBoot.teamInvites);
   const [orderAssignments, setOrderAssignments] = useState<OrderAssignment[]>(() =>
     readStorage<OrderAssignment[]>(STORAGE_KEYS.orderAssignments, [])
   );
@@ -569,6 +606,10 @@ function MarketplaceApp() {
   }, [teamMembers]);
 
   useEffect(() => {
+    scheduleStorageWrite(STORAGE_KEYS.teamInvites, teamInvites, 400);
+  }, [teamInvites]);
+
+  useEffect(() => {
     scheduleStorageWrite(STORAGE_KEYS.orderAssignments, orderAssignments, 6000);
   }, [orderAssignments]);
 
@@ -628,6 +669,7 @@ function MarketplaceApp() {
       const resolved = resolveSynchronousTeamEntry({
         storedEmail: verifiedEmail,
         teamMembers,
+        teamInvites,
         kickedEmails,
         ownerEmail: OWNER_EMAIL,
       });
@@ -639,12 +681,31 @@ function MarketplaceApp() {
         if (resolved.resolvedFromInviteLink && resolved.effectiveEmail) {
           setVerifiedEmail(resolved.effectiveEmail);
         }
+        if (resolved.shouldMarkJoined) {
+          const joinedIso = new Date().toISOString();
+          const targetId = resolved.matchedTeammate.id;
+          const targetEmail = resolved.matchedTeammate.email.trim().toLowerCase();
+          setTeamMembers((prev) =>
+            prev.map((m) =>
+              m.id === targetId
+                ? { ...m, inviteStatus: 'joined', joinedAt: m.joinedAt || joinedIso }
+                : m
+            )
+          );
+          setTeamInvites((prev) =>
+            prev.map((inv) =>
+              inv.memberId === targetId || inv.email.trim().toLowerCase() === targetEmail
+                ? { ...inv, status: 'joined', joinedAt: inv.joinedAt || joinedIso }
+                : inv
+            )
+          );
+        }
         setNotificationsOpen(true);
       }
     }
     window.addEventListener('hashchange', handleTeamHashChange);
     return () => window.removeEventListener('hashchange', handleTeamHashChange);
-  }, [verifiedEmail, teamMembers, kickedEmails]);
+  }, [verifiedEmail, teamMembers, teamInvites, kickedEmails]);
 
   // Monitor active on-duty Employee presence (visibilitychange / window blur)
   // with a 2-second grace debounce before triggering the Owner's Duty Absence Alarm.
@@ -1174,22 +1235,53 @@ function MarketplaceApp() {
   function handleAddTeamMember(member: Omit<TeamMember, 'id' | 'addedAt'>) {
     if (!isOwner) return;
     const cleanEmail = member.email.trim().toLowerCase();
+    const token = member.inviteToken || createInviteToken(cleanEmail);
+    const nowIso = new Date().toISOString();
     const newMember: TeamMember = {
       ...member,
       email: cleanEmail,
-      inviteToken: member.inviteToken || createInviteToken(cleanEmail),
+      inviteToken: token,
+      inviteStatus: member.inviteStatus || 'pending',
       id: `tm_${Date.now()}`,
-      addedAt: new Date().toISOString(),
+      addedAt: nowIso,
+    };
+    const inviteRecord: TeamInviteRecord = {
+      id: `inv_${Date.now()}`,
+      token,
+      memberId: newMember.id,
+      name: newMember.name,
+      email: cleanEmail,
+      roleLabel: newMember.roleLabel,
+      dutyWindow: formatDutyWindow(newMember),
+      inviteUrl: buildDirectTeamInviteUrl({ email: cleanEmail, inviteToken: token }),
+      status: 'pending',
+      createdAt: nowIso,
     };
     setTeamMembers((prev) => [newMember, ...prev]);
+    setTeamInvites((prev) => [
+      inviteRecord,
+      ...prev.filter((inv) => inv.email.toLowerCase() !== cleanEmail),
+    ]);
     notify(
-      `Added ${newMember.name} (${newMember.roleLabel}). Direct zero-delay invite link is ready to copy.`,
+      `Added ${newMember.name} (${newMember.roleLabel}). Send their invite via Gmail or copy the link.`,
       'success'
+    );
+  }
+
+  function handleMarkInviteSent(memberId: string) {
+    if (!isOwner) return;
+    const sentIso = new Date().toISOString();
+    setTeamMembers((prev) =>
+      prev.map((m) => (m.id === memberId ? { ...m, inviteSentAt: sentIso } : m))
+    );
+    setTeamInvites((prev) =>
+      prev.map((inv) => (inv.memberId === memberId ? { ...inv, sentAt: sentIso } : inv))
     );
   }
 
   function handleAddSampleRoster() {
     if (!isOwner) return;
+    const nowIso = new Date().toISOString();
     const samples: TeamMember[] = [
       {
         id: `tm_azan_${Date.now()}`,
@@ -1201,7 +1293,8 @@ function MarketplaceApp() {
         allDay: true,
         active: true,
         inviteToken: createInviteToken('azan@bigbazaar.pk'),
-        addedAt: new Date().toISOString(),
+        inviteStatus: 'pending',
+        addedAt: nowIso,
       },
       {
         id: `tm_ali_${Date.now() + 1}`,
@@ -1213,7 +1306,8 @@ function MarketplaceApp() {
         allDay: false,
         active: true,
         inviteToken: createInviteToken('ali@bigbazaar.pk'),
-        addedAt: new Date().toISOString(),
+        inviteStatus: 'pending',
+        addedAt: nowIso,
       },
       {
         id: `tm_abbas_${Date.now() + 2}`,
@@ -1225,12 +1319,34 @@ function MarketplaceApp() {
         allDay: false,
         active: true,
         inviteToken: createInviteToken('abbas@bigbazaar.pk'),
-        addedAt: new Date().toISOString(),
+        inviteStatus: 'pending',
+        addedAt: nowIso,
       },
     ];
     setTeamMembers((prev) => {
       const existing = new Set(prev.map((m) => m.email.toLowerCase()));
       const additions = samples.filter((s) => !existing.has(s.email));
+      return [...prev, ...additions];
+    });
+    setTeamInvites((prev) => {
+      const existing = new Set(prev.map((inv) => inv.email.toLowerCase()));
+      const additions: TeamInviteRecord[] = samples
+        .filter((s) => !existing.has(s.email.toLowerCase()))
+        .map((s) => ({
+          id: `inv_${s.id}`,
+          token: s.inviteToken || createInviteToken(s.email),
+          memberId: s.id,
+          name: s.name,
+          email: s.email,
+          roleLabel: s.roleLabel,
+          dutyWindow: formatDutyWindow(s),
+          inviteUrl: buildDirectTeamInviteUrl({
+            email: s.email,
+            inviteToken: s.inviteToken,
+          }),
+          status: 'pending',
+          createdAt: nowIso,
+        }));
       return [...prev, ...additions];
     });
     notify('Added sample team shifts: Azan (24h), Ali (09:00–17:00), Abbas (17:00–01:00).', 'success');
@@ -2075,6 +2191,7 @@ function MarketplaceApp() {
     setReviewsByProduct(INITIAL_REVIEWS);
     setSavedShipping({ fullName: '', phone: '', city: '', postalCode: '', address: '' });
     setTeamMembers([]);
+    setTeamInvites([]);
     setOrderAssignments([]);
     setSickReports([]);
     setStaffShortageAiMode(false);
@@ -2838,6 +2955,7 @@ function MarketplaceApp() {
             }}
             onAdvanceOrderStatus={handleAdvanceOrderStatus}
             onAddTeamMember={handleAddTeamMember}
+            onMarkInviteSent={handleMarkInviteSent}
             onToggleTeamMemberActive={handleToggleTeamMemberActive}
             onToggleAiCover={handleToggleAiCover}
             onKickMember={handleKickMember}

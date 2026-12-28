@@ -158,6 +158,7 @@ interface SettingsDrawerProps {
   onSaveShipping: (info: SavedShippingInfo) => void;
   onAdvanceOrderStatus: (orderId: string, nextStatus: OrderStatus) => void;
   onAddTeamMember: (member: Omit<TeamMember, 'id' | 'addedAt'>) => void;
+  onMarkInviteSent?: (memberId: string) => void;
   onToggleTeamMemberActive: (memberId: string) => void;
   onToggleAiCover: (memberId: string) => void;
   onKickMember: (memberId: string) => void;
@@ -280,6 +281,7 @@ export function SettingsDrawer({
   onSaveShipping,
   onAdvanceOrderStatus,
   onAddTeamMember,
+  onMarkInviteSent,
   onToggleTeamMemberActive,
   onToggleAiCover,
   onKickMember,
@@ -595,6 +597,7 @@ export function SettingsDrawer({
               onSendOrderQuestion={onSendOrderQuestion}
               onStartVoiceCall={onStartVoiceCall}
               onAddMember={onAddTeamMember}
+              onMarkInviteSent={onMarkInviteSent}
               onToggleMemberActive={onToggleTeamMemberActive}
               onToggleAiCover={onToggleAiCover}
               onAddSampleRoster={onAddSampleRoster}

@@ -17,7 +17,25 @@ export interface TeamMember {
   strikes?: number;
   steppedAway?: boolean;
   inviteToken?: string;
+  inviteStatus?: 'pending' | 'joined';
+  inviteSentAt?: string;
+  joinedAt?: string;
   addedAt: string;
+}
+
+export interface TeamInviteRecord {
+  id: string;
+  token: string;
+  memberId: string;
+  name: string;
+  email: string;
+  roleLabel: string;
+  dutyWindow: string;
+  inviteUrl: string;
+  status: 'pending' | 'joined';
+  createdAt: string;
+  sentAt?: string;
+  joinedAt?: string;
 }
 
 export const MAX_STRIKES = 3;
@@ -376,14 +394,14 @@ export function buildDirectTeamInviteUrl(
   if (!memberOrEmail) return `${base}#team`;
   if (typeof memberOrEmail === 'string') {
     const clean = memberOrEmail.trim().toLowerCase();
-    return clean ? `${base}#team?email=${encodeURIComponent(clean)}` : `${base}#team`;
+    return clean ? `${base}?email=${encodeURIComponent(clean)}#team` : `${base}#team`;
   }
   const cleanEmail = memberOrEmail.email.trim().toLowerCase();
   const params = new URLSearchParams();
-  if (cleanEmail) params.set('email', cleanEmail);
   if (memberOrEmail.inviteToken) params.set('invite', memberOrEmail.inviteToken);
+  if (cleanEmail) params.set('email', cleanEmail);
   const qs = params.toString();
-  return qs ? `${base}#team?${qs}` : `${base}#team`;
+  return qs ? `${base}?${qs}#team` : `${base}#team`;
 }
 
 export interface ParsedTeamRoute {
@@ -447,6 +465,8 @@ export interface SyncTeamEntryResolution {
   shouldAutoOpenEmployeeAlerts: boolean;
   shouldAutoOpenOwnerTeam: boolean;
   resolvedFromInviteLink: boolean;
+  shouldMarkJoined: boolean;
+  matchedInviteToken: string | null;
 }
 
 /**
@@ -460,11 +480,19 @@ export interface SyncTeamEntryResolution {
 export function resolveSynchronousTeamEntry(params: {
   storedEmail: string | null;
   teamMembers: TeamMember[];
+  teamInvites?: TeamInviteRecord[];
   kickedEmails: string[];
   ownerEmail: string;
   location?: Pick<Location, 'hash' | 'search'>;
 }): SyncTeamEntryResolution {
-  const { storedEmail, teamMembers, kickedEmails, ownerEmail, location } = params;
+  const {
+    storedEmail,
+    teamMembers,
+    teamInvites = [],
+    kickedEmails,
+    ownerEmail,
+    location,
+  } = params;
   const ownerNorm = ownerEmail.trim().toLowerCase();
   const storedNorm = storedEmail ? storedEmail.trim().toLowerCase() : null;
   const kickedSet = new Set(kickedEmails.map((e) => e.trim().toLowerCase()));
@@ -480,10 +508,12 @@ export function resolveSynchronousTeamEntry(params: {
       shouldAutoOpenEmployeeAlerts: false,
       shouldAutoOpenOwnerTeam: route.isTeamRoute,
       resolvedFromInviteLink: false,
+      shouldMarkJoined: false,
+      matchedInviteToken: null,
     };
   }
 
-  // 2. Direct invite link matching (#team?email=...&invite=... or token-only)
+  // 2. Direct Gmail invite link matching (?invite=TOKEN&email=EMAIL#team or legacy #team?email=...)
   if (route.isTeamRoute && (route.email || route.inviteToken)) {
     // Reject any attempt to impersonate OWNER_EMAIL via invite URL
     if (route.email && route.email === ownerNorm) {
@@ -495,6 +525,8 @@ export function resolveSynchronousTeamEntry(params: {
         shouldAutoOpenEmployeeAlerts: false,
         shouldAutoOpenOwnerTeam: false,
         resolvedFromInviteLink: false,
+        shouldMarkJoined: false,
+        matchedInviteToken: null,
       };
     }
 
@@ -507,22 +539,32 @@ export function resolveSynchronousTeamEntry(params: {
         shouldAutoOpenEmployeeAlerts: false,
         shouldAutoOpenOwnerTeam: false,
         resolvedFromInviteLink: false,
+        shouldMarkJoined: false,
+        matchedInviteToken: null,
       };
     }
+
+    const inviteByToken = route.inviteToken
+      ? teamInvites.find((inv) => inv.token === route.inviteToken)
+      : undefined;
 
     const matchedByInvite = teamMembers.find((m) => {
       const mEmail = m.email.trim().toLowerCase();
       if (kickedSet.has(mEmail)) return false;
+
       if (route.email && mEmail === route.email) {
-        // If both teammate and link carry an invite token, verify they match
-        if (m.inviteToken && route.inviteToken) {
-          return m.inviteToken === route.inviteToken;
+        const expectedToken = m.inviteToken || inviteByToken?.token;
+        if (expectedToken && route.inviteToken) {
+          return expectedToken === route.inviteToken;
         }
         return true;
       }
-      if (!route.email && route.inviteToken && m.inviteToken) {
-        return m.inviteToken === route.inviteToken;
+
+      if (!route.email && route.inviteToken) {
+        if (m.inviteToken && m.inviteToken === route.inviteToken) return true;
+        if (inviteByToken && m.id === inviteByToken.memberId) return true;
       }
+
       return false;
     });
 
@@ -535,6 +577,8 @@ export function resolveSynchronousTeamEntry(params: {
         shouldAutoOpenEmployeeAlerts: true,
         shouldAutoOpenOwnerTeam: false,
         resolvedFromInviteLink: true,
+        shouldMarkJoined: matchedByInvite.inviteStatus !== 'joined',
+        matchedInviteToken: route.inviteToken || matchedByInvite.inviteToken || null,
       };
     }
   }
@@ -551,6 +595,8 @@ export function resolveSynchronousTeamEntry(params: {
         shouldAutoOpenEmployeeAlerts: true,
         shouldAutoOpenOwnerTeam: false,
         resolvedFromInviteLink: false,
+        shouldMarkJoined: false,
+        matchedInviteToken: matchedStored.inviteToken || null,
       };
     }
   }
@@ -565,6 +611,8 @@ export function resolveSynchronousTeamEntry(params: {
       shouldAutoOpenEmployeeAlerts: false,
       shouldAutoOpenOwnerTeam: false,
       resolvedFromInviteLink: false,
+      shouldMarkJoined: false,
+      matchedInviteToken: null,
     };
   }
 
@@ -577,6 +625,8 @@ export function resolveSynchronousTeamEntry(params: {
     shouldAutoOpenEmployeeAlerts: false,
     shouldAutoOpenOwnerTeam: false,
     resolvedFromInviteLink: false,
+    shouldMarkJoined: false,
+    matchedInviteToken: null,
   };
 }
 

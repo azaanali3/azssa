@@ -11,6 +11,7 @@ import {
   FileText,
   Lock,
   LogOut,
+  Mail,
   Phone,
   Power,
   RefreshCw,
@@ -40,6 +41,12 @@ import {
 } from '../types/team';
 import { SickReportForm } from './SickReportForm';
 import type { VoiceCallTarget } from './VoiceCallModal';
+import {
+  buildGmailComposeUrl,
+  buildMailtoUrl,
+  sendInviteEmail,
+  type TeamInviteEmailPayload,
+} from '../utils/teamInviteEmail';
 
 interface TeamBuildingPanelProps {
   isOwner: boolean;
@@ -67,6 +74,7 @@ interface TeamBuildingPanelProps {
   onSendOrderQuestion: (assignmentId: string, question: string) => void;
   onStartVoiceCall: (target: VoiceCallTarget) => void;
   onAddMember: (member: Omit<TeamMember, 'id' | 'addedAt'>) => void;
+  onMarkInviteSent?: (memberId: string) => void;
   onToggleMemberActive: (memberId: string) => void;
   onToggleAiCover: (memberId: string) => void;
   onAddSampleRoster: () => void;
@@ -112,6 +120,7 @@ export function TeamBuildingPanel({
   onSendOrderQuestion,
   onStartVoiceCall,
   onAddMember,
+  onMarkInviteSent,
   onToggleMemberActive,
   onToggleAiCover,
   onAddSampleRoster,
@@ -135,8 +144,12 @@ export function TeamBuildingPanel({
     email: string;
     roleLabel: string;
     dutyText: string;
+    inviteToken: string;
     url: string;
+    gmailUrl: string;
+    mailtoUrl: string;
   } | null>(null);
+  const [sendingEmailKey, setSendingEmailKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [chatDraftById, setChatDraftById] = useState<Record<string, string>>({});
   const [now, setNow] = useState(() => Date.now());
@@ -414,19 +427,76 @@ export function TeamBuildingPanel({
       active: true,
       aiCoverActive: false,
       inviteToken,
+      inviteStatus: 'pending',
     });
     const inviteUrl = buildDirectTeamInviteUrl({ email: cleanEmail, inviteToken });
+    const emailPayload: TeamInviteEmailPayload = {
+      toEmail: cleanEmail,
+      toName: cleanName,
+      ownerEmail,
+      roleLabel: cleanRole,
+      dutyWindow: dutyText,
+      inviteToken,
+      inviteUrl,
+    };
+    const gmailUrl = buildGmailComposeUrl(emailPayload);
+    const mailtoUrl = buildMailtoUrl(emailPayload);
     setLastInviteLink(inviteUrl);
     setLastInvitedInfo({
       name: cleanName,
       email: cleanEmail,
       roleLabel: cleanRole,
       dutyText,
+      inviteToken,
       url: inviteUrl,
+      gmailUrl,
+      mailtoUrl,
     });
     setName('');
     setEmail('');
     setError('');
+  }
+
+  function buildMemberEmailPayload(member: TeamMember): TeamInviteEmailPayload {
+    const token = member.inviteToken || '';
+    return {
+      toEmail: member.email,
+      toName: member.name,
+      ownerEmail,
+      roleLabel: member.roleLabel,
+      dutyWindow: formatDutyWindow(member),
+      inviteToken: token || 'roster-direct',
+      inviteUrl: buildDirectTeamInviteUrl({
+        email: member.email,
+        inviteToken: token || undefined,
+      }),
+    };
+  }
+
+  async function handleSendAutomatedInvite(
+    payload: TeamInviteEmailPayload,
+    memberId?: string,
+    key = 'primary'
+  ) {
+    setSendingEmailKey(key);
+    try {
+      const result = await sendInviteEmail(payload);
+      if (memberId) {
+        onMarkInviteSent?.(memberId);
+      }
+      if (result.mode === 'provider' && result.ok) {
+        onNotify?.(`Automated invite email sent to ${payload.toEmail}!`, 'success');
+      } else if (result.error) {
+        onNotify?.(result.error, 'info');
+      } else {
+        onNotify?.(
+          `Gmail invite compose ready for ${payload.toEmail}.`,
+          'info'
+        );
+      }
+    } finally {
+      setSendingEmailKey((prev) => (prev === key ? null : prev));
+    }
   }
 
   const nowDate = new Date(now);
@@ -795,22 +865,22 @@ export function TeamBuildingPanel({
             <p className="sm:col-span-12 text-xs font-semibold text-[#DC2626]">{error}</p>
           )}
 
-          <div className="sm:col-span-12 rounded-xl bg-red-50/70 border border-red-200 px-3.5 py-3 space-y-2 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="sm:col-span-12 rounded-xl bg-red-50/70 border border-red-200 px-3.5 py-3 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-start justify-between gap-2.5">
               <div className="min-w-0 flex-1">
                 <span className="font-bold text-red-900 flex items-center gap-1.5 flex-wrap">
                   <span>
                     {lastInvitedInfo
-                      ? `Instant Invite Ready — ${lastInvitedInfo.name} (${lastInvitedInfo.roleLabel})`
+                      ? `Instant Gmail Invite Ready — ${lastInvitedInfo.name} (${lastInvitedInfo.roleLabel})`
                       : 'Direct Team Building Invite Link'}
                   </span>
                   <code className="text-[11px] text-[#DC2626] font-mono bg-white/80 px-1.5 py-0.5 rounded border border-red-200">
-                    #team?email=...
+                    ?invite=TOKEN&amp;email=...#team
                   </code>
                 </span>
                 {lastInvitedInfo && (
                   <span className="text-[11px] text-red-800 block mt-0.5">
-                    {lastInvitedInfo.email} · Duty: {lastInvitedInfo.dutyText} — opens straight into EMPLOYEE Alerts on frame 1.
+                    {lastInvitedInfo.email} · Duty: {lastInvitedInfo.dutyText} — clicking the link activates <strong>EMPLOYEE</strong> Alerts immediately and marks them <strong>Joined</strong>.
                   </span>
                 )}
                 <span
@@ -820,40 +890,93 @@ export function TeamBuildingPanel({
                   {lastInvitedInfo?.url || lastInviteLink || buildDirectTeamInviteUrl()}
                 </span>
               </div>
-              <button
-                type="button"
-                data-testid="copy-team-invite-link-button"
-                onClick={() =>
-                  handleCopyInviteLink(
-                    lastInvitedInfo
-                      ? {
-                          email: lastInvitedInfo.email,
-                          inviteToken:
-                            teamMembers.find(
-                              (tm) => tm.email.toLowerCase() === lastInvitedInfo.email
-                            )?.inviteToken || undefined,
-                        }
-                      : undefined,
-                    'primary'
-                  )
-                }
-                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold shrink-0 cursor-pointer"
-              >
-                {copiedKey === 'primary' ? (
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {lastInvitedInfo && (
                   <>
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Copied!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>Copy Invite Link</span>
+                    <a
+                      href={lastInvitedInfo.gmailUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="send-invite-gmail-button"
+                      onClick={() => {
+                        const matchedMember = teamMembers.find(
+                          (tm) => tm.email.toLowerCase() === lastInvitedInfo.email
+                        );
+                        void handleSendAutomatedInvite(
+                          {
+                            toEmail: lastInvitedInfo.email,
+                            toName: lastInvitedInfo.name,
+                            ownerEmail,
+                            roleLabel: lastInvitedInfo.roleLabel,
+                            dutyWindow: lastInvitedInfo.dutyText,
+                            inviteToken: lastInvitedInfo.inviteToken,
+                            inviteUrl: lastInvitedInfo.url,
+                          },
+                          matchedMember?.id,
+                          'primary'
+                        );
+                      }}
+                      className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>
+                        {sendingEmailKey === 'primary'
+                          ? 'Preparing...'
+                          : 'Send Invite via Gmail'}
+                      </span>
+                    </a>
+                    <a
+                      href={lastInvitedInfo.mailtoUrl}
+                      data-testid="send-invite-mailto-button"
+                      onClick={() => {
+                        const matchedMember = teamMembers.find(
+                          (tm) => tm.email.toLowerCase() === lastInvitedInfo.email
+                        );
+                        if (matchedMember) onMarkInviteSent?.(matchedMember.id);
+                      }}
+                      className="inline-flex items-center gap-1 h-9 px-3 rounded-lg bg-white border border-red-200 hover:bg-red-50 text-[#991B1B] text-xs font-bold cursor-pointer"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Email App</span>
+                    </a>
                   </>
                 )}
-              </button>
+                <button
+                  type="button"
+                  data-testid="copy-team-invite-link-button"
+                  onClick={() =>
+                    handleCopyInviteLink(
+                      lastInvitedInfo
+                        ? {
+                            email: lastInvitedInfo.email,
+                            inviteToken: lastInvitedInfo.inviteToken,
+                          }
+                        : undefined,
+                      'primary'
+                    )
+                  }
+                  className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-bold shrink-0 cursor-pointer ${
+                    lastInvitedInfo
+                      ? 'bg-[#111827] hover:bg-gray-800 text-white'
+                      : 'bg-[#DC2626] hover:bg-[#B91C1C] text-white'
+                  }`}
+                >
+                  {copiedKey === 'primary' ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy Invite Link</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
             <p className="text-[11px] text-gray-600 leading-snug">
-              <strong>Note:</strong> External platforms like Google AI Studio cannot be force-redirected by third-party web apps due to browser security. Instant zero-delay onboarding works directly on the <strong>Big Bazaar</strong> live URL / invite link above.
+              <strong>Note:</strong> Gmail Compose opens pre-filled with subject <em>&ldquo;You are invited to join Big Bazaar Team&rdquo;</em> and the clickable invite link. External platforms like Google AI Studio cannot be force-redirected due to browser security. Plug an EmailJS, Supabase, or Firebase endpoint into <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">VITE_INVITE_EMAIL_ENDPOINT</code> for background sending.
             </p>
           </div>
         </form>
@@ -887,6 +1010,9 @@ export function TeamBuildingPanel({
           <div className="divide-y divide-gray-100">
             {teamMembers.map((m) => {
               const onDuty = isMemberOnDuty(m, nowDate);
+              const memberEmailPayload = buildMemberEmailPayload(m);
+              const memberGmailUrl = buildGmailComposeUrl(memberEmailPayload);
+              const isJoined = m.inviteStatus === 'joined';
               return (
                 <div
                   key={m.id}
@@ -898,6 +1024,30 @@ export function TeamBuildingPanel({
                       <span className="text-sm font-bold text-gray-900">{m.name}</span>
                       <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-gray-100 text-gray-700">
                         {m.roleLabel}
+                      </span>
+                      <span
+                        data-testid={`member-invite-status-${m.email}`}
+                        className={`inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded ${
+                          isJoined
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                            : m.inviteSentAt
+                            ? 'bg-red-50 text-[#DC2626] border border-red-200'
+                            : 'bg-amber-50 text-amber-900 border border-amber-200'
+                        }`}
+                      >
+                        {isJoined ? (
+                          <>
+                            <CheckCircle2 className="w-2.5 h-2.5" />
+                            Joined
+                          </>
+                        ) : m.inviteSentAt ? (
+                          <>
+                            <Mail className="w-2.5 h-2.5" />
+                            Invite Sent
+                          </>
+                        ) : (
+                          'Pending Invite'
+                        )}
                       </span>
                       <span
                         className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${
@@ -938,10 +1088,29 @@ export function TeamBuildingPanel({
                       <strong className="text-gray-700 tabular-nums">
                         {formatDutyWindow(m)}
                       </strong>
+                      {isJoined && m.joinedAt && (
+                        <span className="text-emerald-700 font-semibold">
+                          {' '}· Joined {new Date(m.joinedAt).toLocaleDateString()}
+                        </span>
+                      )}
                     </p>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                    <a
+                      href={memberGmailUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid={`gmail-invite-${m.email}`}
+                      onClick={() => {
+                        void handleSendAutomatedInvite(memberEmailPayload, m.id, `gmail_${m.id}`);
+                      }}
+                      title="Send invite via Gmail"
+                      className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-[11px] font-bold cursor-pointer bg-[#DC2626] hover:bg-[#B91C1C] text-white"
+                    >
+                      <Mail className="w-3 h-3" />
+                      {isJoined ? 'Resend Gmail' : 'Gmail'}
+                    </a>
                     <button
                       type="button"
                       data-testid={`strike-member-${m.email}`}
