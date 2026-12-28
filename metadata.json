@@ -1,0 +1,6 @@
+{
+  "name": "Bazaarly",
+  "description": "Two-way online marketplace to discover, buy, and sell electronics, fashion, home living, and beauty products with live listings, cart checkout, and order tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

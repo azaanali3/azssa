@@ -1,0 +1,747 @@
+import { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  Clock,
+  History,
+  Lock,
+  MapPin,
+  MessageSquareText,
+  Phone,
+  Power,
+  RotateCcw,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
+import {
+  formatSlaCountdown,
+  type CobraResetLogEntry,
+  type CobraSafetyStatus,
+  type OrderAssignment,
+  type VoiceCallLog,
+} from '../types/team';
+import type { PhoneLookupResult } from '../utils/phoneLookup';
+import type { VoiceCallTarget } from './VoiceCallModal';
+
+export const COBRA_CYCLE_TOTAL_MS = 20 * 60 * 1000; // 20:00 autonomous window
+export const COBRA_WARNING_WINDOW_MS = 10 * 60 * 1000; // Final 10:00 (600s) triggers pre-out-of-control alert
+
+interface CobraMillionDollarPanelProps {
+  isOwner: boolean;
+  ownerEmail: string;
+  enabled: boolean;
+  safetyStatus: CobraSafetyStatus;
+  deadlineAt: number | null;
+  ownerInstruction: string;
+  assignments: OrderAssignment[];
+  callLogs: VoiceCallLog[];
+  resetLogs: CobraResetLogEntry[];
+  activePhone: string;
+  activeOrderId: string | null;
+  phoneLookups: PhoneLookupResult[];
+  onChangeActivePhone: (phone: string) => void;
+  onTracePhone: (phone: string, preferredOrderId?: string | null) => PhoneLookupResult;
+  onTriggerPendingAiReplyNow: (assignmentId: string) => void;
+  onToggleOn: () => void;
+  onUpdateInstruction: (text: string) => void;
+  onDeployToPending: () => void;
+  onStartVoiceCall: (target: VoiceCallTarget) => void;
+  onTriggerWarningTest: () => void;
+  onSimulateOutOfControl: () => void;
+  onResetSafety: () => void;
+  onOpenRecordings?: () => void;
+}
+
+const QUICK_COBRA_COMMANDS = [
+  'Team is short right now — Baba AI (بابا), handle incoming orders, warm customer replies, and outgoing customer confirmation calls.',
+  'Cover all sick teammate shifts in natural Urdu & English inside the 5-minute dispatch SLA.',
+  'Confirm COD amounts and delivery addresses politely, and notify the Owner about any urgent changes.',
+];
+
+export function CobraMillionDollarPanel({
+  isOwner,
+  ownerEmail,
+  enabled,
+  safetyStatus,
+  deadlineAt,
+  ownerInstruction,
+  assignments,
+  callLogs,
+  resetLogs,
+  activePhone,
+  activeOrderId,
+  phoneLookups,
+  onChangeActivePhone,
+  onTracePhone,
+  onTriggerPendingAiReplyNow,
+  onToggleOn,
+  onUpdateInstruction,
+  onDeployToPending,
+  onStartVoiceCall,
+  onTriggerWarningTest,
+  onSimulateOutOfControl,
+  onResetSafety,
+  onOpenRecordings,
+}: CobraMillionDollarPanelProps) {
+  const [now, setNow] = useState(() => Date.now());
+  const [localPhone, setLocalPhone] = useState(activePhone);
+
+  useEffect(() => {
+    setLocalPhone(activePhone);
+  }, [activePhone]);
+
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  if (!isOwner) {
+    return (
+      <div
+        data-testid="cobra-panel-restricted"
+        className="bg-white rounded-2xl border border-gray-200 p-6 flex items-start gap-3.5"
+      >
+        <div className="w-11 h-11 rounded-xl bg-red-50 text-[#DC2626] flex items-center justify-center shrink-0">
+          <Lock className="w-5 h-5" />
+        </div>
+        <div>
+          <h3 className="font-display text-lg font-bold text-gray-900">
+            Baba AI (بابا) — Owner Only
+          </h3>
+          <p className="text-xs sm:text-sm text-gray-600 mt-1">
+            Restricted strictly to the verified Owner (<strong className="text-gray-900">{ownerEmail}</strong>). Regular users and teammates cannot access or toggle Baba AI (بابا).
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const remainingMs = enabled && deadlineAt ? Math.max(0, deadlineAt - now) : 0;
+  const pctRemaining =
+    enabled && deadlineAt
+      ? Math.max(0, Math.min(100, (remainingMs / COBRA_CYCLE_TOTAL_MS) * 100))
+      : 100;
+  const activeOrdersCovered = assignments.filter(
+    (a) => a.handledByAI && a.status === 'active'
+  ).length;
+  const totalOrdersPending = assignments.filter((a) => a.status !== 'completed').length;
+
+  const isWarning = safetyStatus === 'warning';
+  const isOutOfControl = safetyStatus === 'out_of_control';
+
+  const latestLookup = phoneLookups[0] || null;
+  const activeAssignment =
+    (activeOrderId ? assignments.find((a) => a.orderId === activeOrderId) : undefined) ||
+    assignments[0] ||
+    null;
+  const pendingDelayedAssignments = assignments.filter(
+    (a) => a.status === 'active' && typeof a.pendingAiReplyAt === 'number' && a.pendingAiReplyAt > 0
+  );
+
+  function handleDoneAndStartCall() {
+    const phoneToUse = localPhone.trim() || latestLookup?.phoneRaw || activeAssignment?.buyerPhone || '';
+    const lookup =
+      latestLookup && latestLookup.phoneRaw === phoneToUse
+        ? latestLookup
+        : onTracePhone(phoneToUse, activeOrderId);
+    const matchedAssign =
+      (lookup.matchedOrderId
+        ? assignments.find((a) => a.orderId === lookup.matchedOrderId)
+        : undefined) || activeAssignment;
+    onStartVoiceCall({
+      orderId: matchedAssign?.orderId ?? lookup.matchedOrderId,
+      orderNumber: matchedAssign?.orderNumber || lookup.matchedOrderNumber || 'BB-COBRA-CALL',
+      customerName: matchedAssign?.buyerName || lookup.matchedName || 'Valued Customer',
+      customerPhone: phoneToUse || matchedAssign?.buyerPhone || 'Not provided',
+      shippingCity: matchedAssign?.buyerCity || lookup.matchedCity || undefined,
+      shippingAddress: matchedAssign?.buyerAddress || lookup.matchedAddress || undefined,
+      totalPkr: matchedAssign?.total,
+      ownerInstruction,
+      lookupRegion: `${lookup.cityEstimate} · ${lookup.region}`,
+      addressMissing: lookup.addressMissing,
+      whatsappConfirmed: matchedAssign?.whatsappConfirmed,
+      whatsappNumber: matchedAssign?.buyerWhatsapp || phoneToUse,
+      orderMessagesSnapshot: matchedAssign?.aiReplies,
+    });
+  }
+
+  return (
+    <div className="space-y-5" data-testid="cobra-panel">
+      {/* Hero Identity Banner */}
+      <div
+        className={`rounded-2xl border-2 overflow-hidden shadow-xs ${
+          isOutOfControl
+            ? 'bg-[#7F1D1D] border-red-950 text-white'
+            : isWarning
+            ? 'bg-gradient-to-br from-[#B45309] via-[#D97706] to-[#92400E] border-amber-500 text-white'
+            : enabled
+            ? 'bg-gradient-to-br from-[#991B1B] via-[#DC2626] to-[#B91C1C] border-[#DC2626] text-white'
+            : 'bg-white border-red-200 text-gray-900'
+        }`}
+      >
+        <div className="p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div
+                className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-sm ${
+                  enabled || isWarning || isOutOfControl
+                    ? 'bg-white text-[#DC2626]'
+                    : 'bg-[#DC2626] text-white'
+                }`}
+              >
+                <Bot className="w-6 h-6" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight">
+                    Baba AI (بابا)
+                  </h2>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider leading-none ${
+                      enabled || isWarning || isOutOfControl
+                        ? 'bg-black/25 text-white'
+                        : 'bg-[#DC2626] text-white'
+                    }`}
+                  >
+                    OWNER ONLY
+                  </span>
+                </div>
+                <p
+                  className={`text-xs mt-1 leading-relaxed ${
+                    enabled || isWarning || isOutOfControl ? 'text-white/90' : 'text-gray-600'
+                  }`}
+                >
+                  Cloud-style human-like Urdu & English order handler with outgoing-customer-only voice call simulation, auto-saved recordings, 5-minute dispatch SLA coverage, and a 10-minute pre-out-of-control safety guard.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <span
+                data-testid="cobra-status-badge"
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wide ${
+                  isOutOfControl
+                    ? 'bg-white text-[#7F1D1D]'
+                    : isWarning
+                    ? 'bg-white text-amber-800'
+                    : enabled
+                    ? 'bg-white text-[#DC2626]'
+                    : 'bg-gray-100 text-gray-700'
+                }`}
+              >
+                {isOutOfControl ? (
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                ) : isWarning ? (
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                ) : (
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                )}
+                {isOutOfControl
+                  ? 'Out of Control'
+                  : isWarning
+                  ? '10-Min Warning'
+                  : enabled
+                  ? 'Active · Safe'
+                  : 'Standby (OFF)'}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5 text-center">
+            <div
+              className={`rounded-xl px-3 py-2.5 border ${
+                enabled || isWarning || isOutOfControl
+                  ? 'bg-black/20 border-white/20'
+                  : 'bg-[#FAFAFA] border-gray-200'
+              }`}
+            >
+              <p className="text-base sm:text-lg font-extrabold tabular-nums">
+                {activeOrdersCovered}
+              </p>
+              <p className="text-[10px] font-semibold uppercase tracking-wider opacity-85">
+                Baba AI Covering
+              </p>
+            </div>
+            <div
+              className={`rounded-xl px-3 py-2.5 border ${
+                enabled || isWarning || isOutOfControl
+                  ? 'bg-black/20 border-white/20'
+                  : 'bg-[#FAFAFA] border-gray-200'
+              }`}
+            >
+              <p className="text-base sm:text-lg font-extrabold tabular-nums">
+                {totalOrdersPending}
+              </p>
+              <p className="text-[10px] font-semibold uppercase tracking-wider opacity-85">
+                Pending Queue
+              </p>
+            </div>
+            <div
+              className={`rounded-xl px-3 py-2.5 border ${
+                enabled || isWarning || isOutOfControl
+                  ? 'bg-black/20 border-white/20'
+                  : 'bg-[#FAFAFA] border-gray-200'
+              }`}
+            >
+              <p className="text-base sm:text-lg font-extrabold tabular-nums">
+                {callLogs.length}
+              </p>
+              <p className="text-[10px] font-semibold uppercase tracking-wider opacity-85">
+                Voice Calls
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Dedicated AI Phone Check Bar — Trace + Done -> Start Call */}
+      <div
+        data-testid="cobra-phone-check-bar"
+        className="bg-white rounded-2xl border-2 border-[#DC2626] p-5 space-y-4 shadow-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-red-50 text-[#DC2626] flex items-center justify-center shrink-0">
+              <Phone className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="font-display text-sm sm:text-base font-extrabold text-gray-900">
+                AI Phone Check & Region Lookup
+              </h3>
+              <p className="text-[11px] text-gray-500">
+                Demo / prefix-based reference lookup (NOT real-time private GPS tracking).
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {isOwner && (
+              <button
+                type="button"
+                data-testid="cobra-phone-trace-button"
+                onClick={() => {
+                  const targetPhone = localPhone.trim() || activeAssignment?.buyerPhone || '0300-1234567';
+                  setLocalPhone(targetPhone);
+                  onChangeActivePhone(targetPhone);
+                  onTracePhone(targetPhone, activeOrderId);
+                }}
+                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[#111827] hover:bg-gray-800 text-white text-xs font-extrabold cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>Trace</span>
+                <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-white/15 uppercase leading-none">
+                  Owner
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="cobra-phone-call-button"
+              aria-label="Start Baba AI outgoing customer voice call"
+              onClick={handleDoneAndStartCall}
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold cursor-pointer"
+            >
+              <Phone className="w-3.5 h-3.5" />
+              <span>Start Outgoing Call</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="tel"
+            data-testid="cobra-phone-input"
+            value={localPhone}
+            onChange={(e) => {
+              setLocalPhone(e.target.value);
+              onChangeActivePhone(e.target.value);
+            }}
+            placeholder="Customer phone (e.g., 0302-1234567, 048-3712345, 042-35761234, +971501234567)"
+            className="flex-1 h-10 px-3.5 rounded-xl bg-[#FAFAFA] border border-gray-300 text-xs sm:text-sm font-semibold tabular-nums focus:bg-white focus:border-[#DC2626] focus:outline-none"
+          />
+          <span className="inline-flex items-center px-3 py-1.5 rounded-xl bg-red-50 border border-red-200 text-[11px] font-semibold text-red-900 shrink-0">
+            Trace (Owner ONLY) · Start Call
+          </span>
+        </div>
+
+        {latestLookup && (
+          <div
+            data-testid="cobra-phone-lookup-result"
+            className="rounded-xl bg-[#FAFAFA] border border-gray-200 p-4 space-y-2.5 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-extrabold text-gray-900">
+                <MapPin className="w-4 h-4 text-[#DC2626]" />
+                {latestLookup.phoneRaw} · {latestLookup.country}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-gray-200 text-gray-800 text-[10px] font-bold uppercase">
+                {latestLookup.lineType}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="bg-white rounded-lg border border-gray-200 p-2.5">
+                <span className="text-[10px] uppercase font-bold text-gray-500 block">
+                  City / Region Estimate
+                </span>
+                <span className="font-bold text-gray-900">{latestLookup.cityEstimate}</span>
+                <span className="text-[11px] text-gray-500 block">{latestLookup.region}</span>
+              </div>
+              <div className="bg-white rounded-lg border border-gray-200 p-2.5">
+                <span className="text-[10px] uppercase font-bold text-gray-500 block">
+                  Carrier / Prefix Info
+                </span>
+                <span className="font-bold text-gray-900">{latestLookup.carrier}</span>
+              </div>
+              <div
+                className={`rounded-lg border p-2.5 ${
+                  latestLookup.addressMissing
+                    ? 'bg-amber-50 border-amber-300 text-amber-900'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                }`}
+              >
+                <span className="text-[10px] uppercase font-bold block">
+                  Order Address Match
+                </span>
+                {latestLookup.addressMissing ? (
+                  <span className="font-bold inline-flex items-center gap-1">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    Address missing — ask customer on call
+                  </span>
+                ) : (
+                  <span className="font-bold">
+                    {latestLookup.matchedAddress}
+                    {latestLookup.matchedCity ? `, ${latestLookup.matchedCity}` : ''}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <p className="text-[11px] text-gray-500 italic">{latestLookup.disclaimer}</p>
+          </div>
+        )}
+      </div>
+
+      {/* Pending Human-Paced AI Replies (1–2 min delay + Test Now) */}
+      {pendingDelayedAssignments.length > 0 && (
+        <div
+          data-testid="cobra-pending-replies"
+          className="bg-white rounded-2xl border border-amber-300 p-4 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
+              <Clock className="w-4 h-4 text-amber-600" />
+              <span>
+                Queued Human-Paced Replies (1–2 min delay · {pendingDelayedAssignments.length})
+              </span>
+            </div>
+            <span className="text-[11px] text-gray-500">
+              Use Test Now for instant demo delivery
+            </span>
+          </div>
+          <div className="space-y-2">
+            {pendingDelayedAssignments.map((a) => {
+              const rem = Math.max(0, (a.pendingAiReplyAt || 0) - now);
+              return (
+                <div
+                  key={a.id}
+                  className="rounded-xl bg-amber-50/70 border border-amber-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div>
+                    <span className="font-bold text-gray-900">{a.orderNumber}</span>
+                    <span className="text-gray-600 ml-1.5">
+                      Next reply ({a.pendingAiNextStage || 'update'}) in{' '}
+                      <strong className="font-mono text-amber-900 tabular-nums">
+                        {formatSlaCountdown(rem)}
+                      </strong>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid={`cobra-test-now-${a.orderNumber}`}
+                    onClick={() => onTriggerPendingAiReplyNow(a.id)}
+                    className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>Test Now</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* 10-Minute Pre-Out-of-Control Safety Monitor & Reset */}
+      <div
+        data-testid="cobra-safety-monitor"
+        className={`bg-white rounded-2xl border-2 p-5 space-y-4 ${
+          isOutOfControl
+            ? 'border-[#DC2626]'
+            : isWarning
+            ? 'border-amber-400'
+            : 'border-gray-200'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            {isOutOfControl ? (
+              <ShieldAlert className="w-5 h-5 text-[#DC2626]" />
+            ) : isWarning ? (
+              <AlertTriangle className="w-5 h-5 text-amber-600" />
+            ) : (
+              <ShieldCheck className="w-5 h-5 text-emerald-600" />
+            )}
+            <div>
+              <h3 className="font-display text-base font-bold text-gray-900">
+                10-Minute Safety Watch & Drift Guard
+              </h3>
+              <p className="text-xs text-gray-500">
+                Triggers a global Owner warning alert 10 minutes (600s) before simulated Out-of-Control status.
+              </p>
+            </div>
+          </div>
+
+          <span
+            data-testid="cobra-safety-timer"
+            className={`font-mono text-lg font-extrabold tabular-nums px-3 py-1 rounded-lg border ${
+              isOutOfControl
+                ? 'bg-red-50 border-red-300 text-[#DC2626]'
+                : isWarning
+                ? 'bg-amber-50 border-amber-300 text-amber-800'
+                : 'bg-[#FAFAFA] border-gray-200 text-gray-900'
+            }`}
+          >
+            {isOutOfControl
+              ? '00:00'
+              : enabled && deadlineAt
+              ? formatSlaCountdown(remainingMs)
+              : '20:00'}
+          </span>
+        </div>
+
+        <div className="h-2.5 w-full rounded-full bg-gray-100 overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-all duration-500 ${
+              isOutOfControl
+                ? 'bg-[#DC2626]'
+                : isWarning
+                ? 'bg-amber-500'
+                : 'bg-emerald-600'
+            }`}
+            style={{ width: `${isOutOfControl ? 100 : pctRemaining}%` }}
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="cobra-reset-button"
+            onClick={onResetSafety}
+            className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold cursor-pointer"
+          >
+            <RotateCcw className="w-4 h-4" />
+            <span>Reset Baba AI (بابا)</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="cobra-test-warning-button"
+            onClick={onTriggerWarningTest}
+            className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold cursor-pointer"
+          >
+            <AlertTriangle className="w-3.5 h-3.5" />
+            <span>Test 10-Min Warning</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="cobra-simulate-ooc-button"
+            onClick={onSimulateOutOfControl}
+            className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 text-xs font-semibold cursor-pointer"
+          >
+            <ShieldAlert className="w-3.5 h-3.5 text-[#DC2626]" />
+            <span>Simulate Out of Control</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Owner Command & Human-Like Voice Call */}
+      <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
+        <div className="space-y-1.5">
+          <label
+            htmlFor="cobra-instruction"
+            className="text-xs font-bold uppercase tracking-wider text-gray-700 block"
+          >
+            Owner Instruction for Baba AI (بابا)
+          </label>
+          <textarea
+            id="cobra-instruction"
+            data-testid="cobra-instruction-input"
+            rows={3}
+            value={ownerInstruction}
+            onChange={(e) => onUpdateInstruction(e.target.value)}
+            placeholder='e.g., "Team is short right now, handle incoming orders, customer replies, and confirmation calls."'
+            className="w-full rounded-xl bg-[#FAFAFA] border border-gray-300 px-3.5 py-2.5 text-xs sm:text-sm text-gray-900 focus:bg-white focus:border-[#DC2626] focus:outline-none resize-none"
+          />
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_COBRA_COMMANDS.map((cmd, idx) => (
+              <button
+                key={cmd}
+                type="button"
+                onClick={() => onUpdateInstruction(cmd)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 text-[#DC2626] text-[11px] font-semibold cursor-pointer"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Command Preset {idx + 1}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+          <button
+            type="button"
+            data-testid="cobra-deploy-pending-button"
+            onClick={onDeployToPending}
+            className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl bg-[#111827] hover:bg-gray-800 text-white text-xs font-bold cursor-pointer"
+          >
+            <Bot className="w-4 h-4" />
+            <span>Deploy Baba AI to Pending Orders</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="cobra-voice-call-button"
+            onClick={() =>
+              onStartVoiceCall({
+                orderId: assignments[0]?.orderId ?? null,
+                orderNumber: assignments[0]?.orderNumber || 'BB-BABA-CARE',
+                customerName: assignments[0]?.buyerName || 'Valued Customer',
+                customerPhone: assignments[0]?.buyerPhone || '0300-0000000',
+                shippingCity: assignments[0]?.buyerCity || 'Lahore',
+                shippingAddress: assignments[0]?.buyerAddress || 'Main Boulevard',
+                totalPkr: assignments[0]?.total,
+                ownerInstruction,
+                orderMessagesSnapshot: assignments[0]?.aiReplies,
+              })
+            }
+            className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-[#DC2626] text-xs font-bold cursor-pointer"
+          >
+            <Phone className="w-3.5 h-3.5" />
+            <span>Call Customer (Outgoing ONLY)</span>
+          </button>
+
+          {onOpenRecordings && (
+            <button
+              type="button"
+              data-testid="open-baba-recordings-button"
+              onClick={onOpenRecordings}
+              className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-gray-900 text-xs font-bold cursor-pointer"
+            >
+              <MessageSquareText className="w-3.5 h-3.5 text-[#DC2626]" />
+              <span>Open Recordings &amp; Chat Logs ({callLogs.length})</span>
+            </button>
+          )}
+        </div>
+
+        <p className="text-[11px] text-gray-500">
+          Voice calls use in-app / browser speech synthesis simulation (no external PSTN telecom charges). Replies post naturally in Urdu & English inside every covered order.
+        </p>
+      </div>
+
+      {/* Saved Voice Calls + Reset Logs */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+          <div className="px-4 py-3 border-b border-gray-200 flex items-center gap-2">
+            <Phone className="w-4 h-4 text-[#DC2626]" />
+            <h3 className="font-display text-sm font-bold text-gray-900">
+              Recent Voice Call Logs ({callLogs.length})
+            </h3>
+          </div>
+          {callLogs.length === 0 ? (
+            <div className="p-4 text-xs text-gray-500">
+              No voice calls saved yet. Start a simulated call above to record a transcript.
+            </div>
+          ) : (
+            <div className="divide-y divide-gray-100 max-h-52 overflow-y-auto">
+              {callLogs.slice(0, 6).map((log) => (
+                <div key={log.id} className="px-4 py-2.5 text-xs space-y-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-gray-900">
+                      {log.orderNumber} · {log.customerName}
+                    </span>
+                    <span className="text-gray-500 tabular-nums">{log.durationSec}s</span>
+                  </div>
+                  <p className="text-gray-600">{log.summary}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+          <div className="px-4 py-3 border-b border-gray-200 flex items-center gap-2">
+            <History className="w-4 h-4 text-[#DC2626]" />
+            <h3 className="font-display text-sm font-bold text-gray-900">
+              Safety Reset Logs ({resetLogs.length})
+            </h3>
+          </div>
+          {resetLogs.length === 0 ? (
+            <div className="p-4 text-xs text-gray-500">
+              No safety resets recorded yet. Pressing Reset restores Safe Owner control and logs it here.
+            </div>
+          ) : (
+            <div className="divide-y divide-gray-100 max-h-52 overflow-y-auto">
+              {resetLogs.slice(0, 6).map((entry) => (
+                <div key={entry.id} className="px-4 py-2.5 text-xs space-y-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-gray-900">{entry.action}</span>
+                    <span className="text-gray-500 tabular-nums">
+                      {new Date(entry.timestamp).toLocaleTimeString()}
+                    </span>
+                  </div>
+                  <p className="text-gray-600">{entry.note}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Prominent Bottom ON Toggle Button (exact placement requested) */}
+      <div className="bg-white rounded-2xl border-2 border-[#DC2626]/30 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <p className="font-display text-sm sm:text-base font-extrabold text-gray-900">
+            Baba AI (بابا) Master Power
+          </p>
+          <p className="text-xs text-gray-600">
+            {enabled
+              ? 'Currently ON — covering missing staff, sick teammates, replies & outgoing customer calls.'
+              : 'Currently OFF — click ON to activate automatic 5-minute SLA coverage.'}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          data-testid="cobra-bottom-on-button"
+          onClick={onToggleOn}
+          className={`inline-flex items-center justify-center gap-2 h-12 px-8 rounded-xl text-sm font-extrabold tracking-wide transition-colors cursor-pointer shrink-0 shadow-sm ${
+            enabled
+              ? 'bg-[#111827] hover:bg-gray-800 text-white'
+              : 'bg-[#DC2626] hover:bg-[#B91C1C] text-white'
+          }`}
+        >
+          <Power className="w-4 h-4" />
+          <span>{enabled ? 'ON · Active (Click to Turn OFF)' : 'ON — Activate Baba AI (بابا)'}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
