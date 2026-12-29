@@ -24,6 +24,7 @@ import { SickReportForm } from './SickReportForm';
 
 interface TopOrderBannerProps {
   assignment: OrderAssignment | null;
+  isOwner?: boolean;
   onOpenOrder: (assignment: OrderAssignment) => void;
   onDismiss: (id: string) => void;
 }
@@ -34,6 +35,7 @@ interface TopOrderBannerProps {
  */
 export function TopOrderBanner({
   assignment,
+  isOwner = false,
   onOpenOrder,
   onDismiss,
 }: TopOrderBannerProps) {
@@ -74,7 +76,7 @@ export function TopOrderBanner({
           )}
           <div className="text-xs sm:text-sm leading-snug min-w-0">
             <strong className="font-bold mr-1.5">
-              {assignment.handledByAI
+              {assignment.handledByAI && isOwner
                 ? 'BABA AI (بابا) COVERING:'
                 : isMissed
                 ? 'SLA MISSED / ESCALATED:'

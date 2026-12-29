@@ -43,6 +43,10 @@ interface AliAiPanelProps {
     activeOrdersCount: number;
     activeTeamCount: number;
     activeSalesCount: number;
+    likedProductsCount?: number;
+    reviewsCount?: number;
+    cartItemsCount?: number;
+    totalOrdersCount?: number;
   };
 }
 
@@ -323,6 +327,44 @@ export function AliAiPanel({
               </span>
               <span className="font-display text-lg font-extrabold text-[#DC2626] tabular-nums">
                 {connectedStats.activeSalesCount}
+              </span>
+            </div>
+            <div className="rounded-lg bg-[#FAFAFA] border border-gray-100 px-3 py-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-500 block">
+                Product Likes
+              </span>
+              <span
+                data-testid="ali-counter-likes"
+                className="font-display text-lg font-extrabold text-[#DC2626] tabular-nums"
+              >
+                {connectedStats.likedProductsCount ?? 0}
+              </span>
+            </div>
+            <div className="rounded-lg bg-[#FAFAFA] border border-gray-100 px-3 py-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-500 block">
+                Reviews Logged
+              </span>
+              <span
+                data-testid="ali-counter-reviews"
+                className="font-display text-lg font-extrabold text-gray-900 tabular-nums"
+              >
+                {connectedStats.reviewsCount ?? 0}
+              </span>
+            </div>
+            <div className="rounded-lg bg-[#FAFAFA] border border-gray-100 px-3 py-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-500 block">
+                Cart Items
+              </span>
+              <span className="font-display text-lg font-extrabold text-gray-900 tabular-nums">
+                {connectedStats.cartItemsCount ?? 0}
+              </span>
+            </div>
+            <div className="rounded-lg bg-[#FAFAFA] border border-gray-100 px-3 py-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-500 block">
+                Total Orders
+              </span>
+              <span className="font-display text-lg font-extrabold text-gray-900 tabular-nums">
+                {connectedStats.totalOrdersCount ?? 0}
               </span>
             </div>
           </div>

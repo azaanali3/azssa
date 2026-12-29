@@ -56,10 +56,10 @@ function getEnv(name: string): string {
 
 export function buildInviteEmailBody(payload: TeamInviteEmailPayload): string {
   const acceptLine = payload.acceptUrl
-    ? `OK — Join as Employee: ${payload.acceptUrl}`
-    : `Open Invite (OK / No thanks): ${payload.inviteUrl}`;
+    ? `Yes — Join as Employee: ${payload.acceptUrl}`
+    : `Open Invite (Yes / No): ${payload.inviteUrl}`;
   const declineLine = payload.declineUrl
-    ? `No thanks — Decline: ${payload.declineUrl}`
+    ? `No — Decline Invite: ${payload.declineUrl}`
     : '';
 
   return [
@@ -68,14 +68,15 @@ export function buildInviteEmailBody(payload: TeamInviteEmailPayload): string {
     `${payload.ownerEmail} has invited you to join the Big Bazaar Team as an EMPLOYEE.`,
     `Role: ${payload.roleLabel} | Shift: ${payload.dutyWindow}`,
     '',
-    'No verification code is needed. Choose an option below:',
+    'Would you like to join Big Bazaar as an Employee? (No verification code needed)',
     '',
     acceptLine,
     ...(declineLine ? [declineLine] : []),
     '',
-    `Direct Link: ${payload.inviteUrl}`,
+    `Direct Join Link: ${payload.inviteUrl}`,
     '',
-    'If you choose "No thanks", you will remain a regular Big Bazaar shopper (PEOPLE PERSON).',
+    'Choosing "Yes" activates your EMPLOYEE badge, opens Alerts, and lets you install the Big Bazaar app.',
+    'Choosing "No" keeps you as a regular Big Bazaar shopper (PEOPLE PERSON).',
     '— Big Bazaar Marketplace',
   ].join('\n');
 }

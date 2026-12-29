@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   Mic,
@@ -6,12 +6,25 @@ import {
   Phone,
   PhoneOff,
   Send,
+  ShieldCheck,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import type { CallTranscriptLine, VoiceCallLog } from '../types/team';
-import { isSpeechSupported, speakTextSafe, stopSpeechSafe } from '../utils/speech';
+import { isSpeechSupported } from '../utils/speech';
+import {
+  DEFAULT_RECORDING_DISCLOSURE_TEXT,
+  DEFAULT_RECORDING_DISCLOSURE_URDU,
+  createTelephonyProvider,
+  type OutgoingCallFallbackReason,
+  type OutgoingCallSession,
+} from '../utils/telephonyAdapter';
+import {
+  createVoiceSynthesisAdapter,
+  getVoiceProviderDisplayLabel,
+  type OwnerVoiceProfile,
+} from '../utils/voiceSynthesisAdapter';
 
 export interface VoiceCallTarget {
   orderId: string | null;
@@ -26,11 +39,14 @@ export interface VoiceCallTarget {
   addressMissing?: boolean;
   whatsappConfirmed?: boolean;
   whatsappNumber?: string;
+  fallbackReason?: OutgoingCallFallbackReason;
   orderMessagesSnapshot?: import('../types/team').AiReplyMessage[];
 }
 
 interface VoiceCallModalProps {
   target: VoiceCallTarget | null;
+  ownerEmail: string;
+  ownerVoiceProfile: OwnerVoiceProfile | null;
   onClose: () => void;
   onSaveCallLog: (log: VoiceCallLog) => void;
 }
@@ -50,16 +66,10 @@ function formatCallDuration(totalSec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-function speakLine(text: string, enabled: boolean) {
-  speakTextSafe(text, { enabled, lang: 'en-US', rate: 0.98, pitch: 1.04, preferNatural: true });
-}
-
-function stopSpeech() {
-  stopSpeechSafe();
-}
-
 export function VoiceCallModal({
   target,
+  ownerEmail,
+  ownerVoiceProfile,
   onClose,
   onSaveCallLog,
 }: VoiceCallModalProps) {
@@ -69,19 +79,62 @@ export function VoiceCallModal({
   const [speakerOn, setSpeakerOn] = useState(true);
   const [transcript, setTranscript] = useState<CallTranscriptLine[]>([]);
   const [inputText, setInputText] = useState('');
+  const [session, setSession] = useState<OutgoingCallSession | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
+  const sessionRef = useRef<OutgoingCallSession | null>(null);
   const speechSupported = isSpeechSupported();
 
-  // Reset & start simulated call whenever target opens
+  const telephony = useMemo(() => createTelephonyProvider(), []);
+  const voiceAdapter = useMemo(() => createVoiceSynthesisAdapter(), []);
+  const voiceLabel = getVoiceProviderDisplayLabel(ownerEmail);
+
+  // Reset & start outgoing customer call via TelephonyProvider adapter
   useEffect(() => {
     if (!target) return;
+    let cancelled = false;
     setPhase('ringing');
     setElapsedSec(0);
     setMuted(false);
     setTranscript([]);
     setInputText('');
+    setSession(null);
+    sessionRef.current = null;
+
+    const fallbackReason: OutgoingCallFallbackReason =
+      target.fallbackReason || 'manual_owner';
+
+    void telephony
+      .startOutgoingCall({
+        orderId: target.orderId,
+        orderNumber: target.orderNumber,
+        customerName: target.customerName,
+        customerPhone: target.customerPhone,
+        direction: 'outgoing_customer',
+        fallbackReason,
+        voiceProviderEmail: ownerEmail,
+        voiceProfileId: ownerVoiceProfile?.profileId ?? null,
+        disclosureText: DEFAULT_RECORDING_DISCLOSURE_TEXT,
+        initiatedByOwnerEmail: ownerEmail,
+      })
+      .then((started) => {
+        if (cancelled) return;
+        sessionRef.current = started;
+        setSession(started);
+      });
+
+    const speakWithProfile = (text: string) => {
+      if (!speakerOn) return;
+      void voiceAdapter.speak({
+        text,
+        ownerEmail,
+        profile: ownerVoiceProfile,
+        enabled: true,
+        lang: 'en-US',
+      });
+    };
 
     const connectTimer = window.setTimeout(() => {
+      if (cancelled) return;
       setPhase('connected');
       const firstName = target.customerName?.trim().split(/\s+/)[0] || 'there';
       const cityNote = target.shippingCity
@@ -99,8 +152,8 @@ export function VoiceCallModal({
       const addrCheckUr = target.addressMissing
         ? `ہمارے پاس آپ کا مکمل ایڈریس موجود نہیں ہے، براہِ کرم اپنا صحیح ڈیلیوری ایڈریس، فون نمبر اور واٹس ایپ نمبر (${target.whatsappNumber || target.customerPhone}) کنفرم کر دیں۔`
         : `براہِ کرم اپنا ڈیلیوری ایڈریس (${target.shippingAddress})، فون نمبر اور واٹس ایپ نمبر (${target.whatsappNumber || target.customerPhone}) کنفرم کر دیں۔`;
-      const openingEn = `Assalam-o-Alaikum ${firstName}, this is Baba AI calling from Big Bazaar regarding your order ${target.orderNumber}${totalNote}${cityNote}.${addrCheckEn}`;
-      const openingUr = `السلام علیکم ${firstName}، میں بابا اے آئی (بگ بازار) سے آپ کے آرڈر (${target.orderNumber}) کی کنفرمیشن کے لیے کال کر رہا ہوں۔ ${addrCheckUr}`;
+      const openingEn = `Assalam-o-Alaikum ${firstName}, this is Baba AI calling from Big Bazaar using the Owner's verified voice regarding your order ${target.orderNumber}${totalNote}${cityNote}. ${DEFAULT_RECORDING_DISCLOSURE_TEXT}${addrCheckEn}`;
+      const openingUr = `السلام علیکم ${firstName}، میں بابا اے آئی (بگ بازار) سے اونر کی آواز میں آپ کے آرڈر (${target.orderNumber}) کی کنفرمیشن کے لیے کال کر رہا ہوں۔ ${DEFAULT_RECORDING_DISCLOSURE_URDU} ${addrCheckUr}`;
 
       const firstLine: CallTranscriptLine = {
         id: `cl_${Date.now()}_open`,
@@ -110,17 +163,18 @@ export function VoiceCallModal({
         timeLabel: '00:00',
       };
       setTranscript([firstLine]);
-      if (speakerOn) speakLine(openingEn, true);
-    }, 1600);
+      speakWithProfile(openingEn);
+    }, 1500);
 
     const followUpTimer = window.setTimeout(() => {
+      if (cancelled) return;
       setTranscript((prev) => {
         if (prev.length !== 1) return prev;
         const followEn = target.ownerInstruction?.trim()
-          ? `Just a quick heads-up from our manager: "${target.ownerInstruction.trim()}" Feel free to speak or tap a question below if you need anything at all!`
-          : `I've also kept our dispatch desk updated inside the 5-minute SLA window. Feel free to tap any question below or type a reply!`;
-        const followUr = `جی، ہمارا اسٹاف آج مصروف ہے اس لیے میں خود آپ کا آرڈر دیکھ رہی ہوں۔ کوئی بھی سوال ہو تو نیچے پوچھ لیں!`;
-        if (speakerOn) speakLine(followEn, true);
+          ? `Quick note from the Owner: "${target.ownerInstruction.trim()}" Automated follow-up replies are paced every 10 minutes. Feel free to ask a question below.`
+          : `Our team is currently unavailable, so this outgoing fallback call is using the Owner's voice profile. Further status replies follow a calm 10-minute pacing queue.`;
+        const followUr = `فی الحال کوئی ملازم دستیاب نہیں ہے، اس لیے اونر کی آواز میں یہ فالو اپ کال کی جا رہی ہے۔ آئندہ اپ ڈیٹس 10 منٹ کے وقفے سے بھیجے جائیں گے۔`;
+        speakWithProfile(followEn);
         return [
           ...prev,
           {
@@ -135,9 +189,10 @@ export function VoiceCallModal({
     }, 6200);
 
     return () => {
+      cancelled = true;
       window.clearTimeout(connectTimer);
       window.clearTimeout(followUpTimer);
-      stopSpeech();
+      voiceAdapter.stop();
     };
     // Intentionally reset only when target changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -152,8 +207,8 @@ export function VoiceCallModal({
 
   // Stop speech when speaker toggled off
   useEffect(() => {
-    if (!speakerOn) stopSpeech();
-  }, [speakerOn]);
+    if (!speakerOn) voiceAdapter.stop();
+  }, [speakerOn, voiceAdapter]);
 
   // Auto-scroll transcript
   useEffect(() => {
@@ -161,6 +216,8 @@ export function VoiceCallModal({
   }, [transcript]);
 
   if (!target) return null;
+
+  const isNoEmployeeFallback = target.fallbackReason === 'no_employee_available';
 
   function sendCustomerLine(text: string) {
     const clean = text.trim();
@@ -175,12 +232,12 @@ export function VoiceCallModal({
     };
 
     const q = clean.toLowerCase();
-    let replyEn = `Got it! I've logged that right beside order ${target?.orderNumber}. Anything else I can help you with today?`;
-    let replyUr = `جی بالکل، میں نے آپ کی بات نوٹ کر لی ہے اور آرڈر (${target?.orderNumber}) میں شامل کر دی ہے۔ اور کوئی خدمت؟`;
+    let replyEn = `Got it! I've logged that right beside order ${target?.orderNumber}. Any follow-up message from Big Bazaar will arrive on our 10-minute paced reply queue.`;
+    let replyUr = `جی بالکل، میں نے آپ کی بات آرڈر (${target?.orderNumber}) میں نوٹ کر لی ہے۔ آئندہ میسج 10 منٹ کے وقفے سے ملے گا۔`;
 
     if (q.includes('arrive') || q.includes('when') || q.includes('kab') || q.includes('time')) {
-      replyEn = `Your order ${target?.orderNumber} is being packed inside our 5-minute dispatch timer and should reach ${target?.shippingCity || 'you'} within 2 to 4 working days.`;
-      replyUr = `جی، آپ کا آرڈر 5 منٹ کے اندر پیک کر کے ڈسپچ ہو رہا ہے اور 2 سے 4 دن میں پہنچ جائے گا۔`;
+      replyEn = `Your order ${target?.orderNumber} is queued for dispatch and should reach ${target?.shippingCity || 'you'} within 2 to 4 working days.`;
+      replyUr = `جی، آپ کا آرڈر ڈسپچ کے مرحلے میں ہے اور 2 سے 4 دن میں پہنچ جائے گا۔`;
     } else if (q.includes('address') || q.includes('confirm')) {
       replyEn = target?.addressMissing
         ? `Thank you! I've noted that we need your full street address on file. Please tell me your house/street/landmark and confirm if ${target.whatsappNumber || target.customerPhone} is active on WhatsApp.`
@@ -209,13 +266,27 @@ export function VoiceCallModal({
 
     setTranscript((prev) => [...prev, custLine, aiLine]);
     setInputText('');
-    if (speakerOn && !muted) speakLine(replyEn, true);
+    if (speakerOn && !muted) {
+      void voiceAdapter.speak({
+        text: replyEn,
+        ownerEmail,
+        profile: ownerVoiceProfile,
+        enabled: true,
+        lang: 'en-US',
+      });
+    }
   }
 
   function handleEndCall() {
-    stopSpeech();
+    voiceAdapter.stop();
+    const activeSession = sessionRef.current;
+    if (activeSession) {
+      void telephony.endOutgoingCall(activeSession.sessionId, elapsedSec);
+    }
     if (phase !== 'ended') {
       setPhase('ended');
+      const fallbackReason: OutgoingCallFallbackReason =
+        target?.fallbackReason || 'manual_owner';
       const log: VoiceCallLog = {
         id: `call_${Date.now()}`,
         orderId: target?.orderId ?? null,
@@ -225,10 +296,19 @@ export function VoiceCallModal({
         direction: 'outgoing_customer',
         durationSec: elapsedSec,
         endedAt: new Date().toISOString(),
-        summary: `Outgoing Baba AI (بابا) call to ${target?.customerPhone || 'customer'} for ${target?.orderNumber} (${transcript.length} turns, ${formatCallDuration(elapsedSec)})`,
+        summary: `${
+          fallbackReason === 'no_employee_available' ? '[No-Employee Fallback] ' : ''
+        }Outgoing Baba AI (بابا) call to ${target?.customerPhone || 'customer'} for ${target?.orderNumber} (${transcript.length} turns, ${formatCallDuration(elapsedSec)})`,
         transcript,
         orderMessagesSnapshot: target?.orderMessagesSnapshot,
         reviewStatus: 'pending',
+        voiceSource: 'owner_only',
+        voiceProviderEmail: ownerEmail,
+        voiceProfileLabel: ownerVoiceProfile?.label || voiceLabel,
+        providerMode: activeSession?.providerMode || telephony.mode,
+        providerCallSid: activeSession?.providerCallSid ?? null,
+        recordingDisclosed: true,
+        fallbackReason,
       };
       onSaveCallLog(log);
     }
@@ -265,8 +345,15 @@ export function VoiceCallModal({
               </div>
             </div>
             <div className="min-w-0">
-              <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-black/30 text-[10px] font-bold uppercase tracking-wider mb-1">
-                <span>Outgoing to Customer ONLY · Never dials Owner</span>
+              <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                <span className="inline-flex items-center px-2 py-0.5 rounded bg-black/30 text-[10px] font-bold uppercase tracking-wider">
+                  Outgoing to Customer ONLY
+                </span>
+                {isNoEmployeeFallback && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-400 text-[#111827] text-[10px] font-extrabold uppercase tracking-wider">
+                    No-Employee Fallback
+                  </span>
+                )}
               </div>
               <h2
                 data-testid="outgoing-call-header"
@@ -280,7 +367,7 @@ export function VoiceCallModal({
             </div>
           </div>
 
-          <div className="mt-3 flex items-center justify-between text-xs font-bold">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
             <span className="inline-flex items-center gap-1.5 bg-white/15 px-2.5 py-1 rounded-full">
               <Phone className={`w-3.5 h-3.5 ${phase === 'ringing' ? 'animate-pulse' : ''}`} />
               {phase === 'ringing'
@@ -290,13 +377,30 @@ export function VoiceCallModal({
                 : 'Call ended & archived'}
             </span>
             <span className="text-[11px] font-medium text-red-100">
-              {speechSupported
+              {session?.providerMode === 'twilio_sip_api' || telephony.mode === 'twilio_sip_api'
+                ? 'Twilio/SIP API'
+                : speechSupported
                 ? speakerOn
-                  ? 'Browser voice ON'
-                  : 'Browser voice muted'
+                  ? 'Browser Sim · Owner Voice'
+                  : 'Browser Sim · Muted'
                 : 'Text transcript mode'}
             </span>
           </div>
+        </div>
+
+        {/* Owner Voice Provenance & Call Recording Disclosure Strip */}
+        <div className="px-4 py-2 bg-red-50 border-b border-red-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span
+            data-testid="voice-call-owner-label"
+            className="inline-flex items-center gap-1.5 font-extrabold text-[#991B1B]"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            {voiceLabel}
+          </span>
+          <span className="text-[10px] font-semibold text-gray-600">
+            Recording disclosure active ·{' '}
+            {ownerVoiceProfile ? `Profile: ${ownerVoiceProfile.label}` : 'Enrolled sample optional'}
+          </span>
         </div>
 
         {/* Live Call Transcript */}
@@ -313,7 +417,8 @@ export function VoiceCallModal({
                 → {target.customerPhone || 'Customer number'}
               </p>
               <p className="text-xs text-gray-500 max-w-xs">
-                Simulated outgoing customer confirmation call (auto-archived in Baba AI Recordings on end; no PSTN telecom billing).
+                {session?.note ||
+                  'Simulated outgoing customer confirmation call (auto-archived in Baba AI Recordings on end). Real PSTN & voice cloning require server-side telephony/voice APIs.'}
               </p>
             </div>
           ) : (
@@ -326,7 +431,10 @@ export function VoiceCallModal({
                   }`}
                 >
                   <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-0.5 px-1 tabular-nums">
-                    {line.speaker === 'ai' ? 'Baba AI (بابا)' : target.customerName} · {line.timeLabel}
+                    {line.speaker === 'ai'
+                      ? 'Baba AI (Owner Voice)'
+                      : target.customerName}{' '}
+                    · {line.timeLabel}
                   </span>
                   <div
                     className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs space-y-1 shadow-xs ${

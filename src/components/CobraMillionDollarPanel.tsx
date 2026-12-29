@@ -1,23 +1,28 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   AlertTriangle,
   Bot,
-  CheckCircle2,
   Clock,
   History,
   Lock,
   MapPin,
   MessageSquareText,
+  Mic,
+  MicOff,
   Phone,
+  Play,
   Power,
   RotateCcw,
   Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Trash2,
+  Upload,
   Zap,
 } from 'lucide-react';
 import {
+  BABA_REPLY_PACE_MS,
   formatSlaCountdown,
   type CobraResetLogEntry,
   type CobraSafetyStatus,
@@ -25,6 +30,18 @@ import {
   type VoiceCallLog,
 } from '../types/team';
 import type { PhoneLookupResult } from '../utils/phoneLookup';
+import {
+  DEFAULT_RECORDING_DISCLOSURE_TEXT,
+  getTelephonyProviderLabel,
+  getTelephonyProviderMode,
+} from '../utils/telephonyAdapter';
+import {
+  MAX_LOCAL_VOICE_SAMPLE_BYTES,
+  createVoiceSynthesisAdapter,
+  getVoiceProviderDisplayLabel,
+  validateOwnerVoiceFile,
+  type OwnerVoiceProfile,
+} from '../utils/voiceSynthesisAdapter';
 import type { VoiceCallTarget } from './VoiceCallModal';
 
 export const COBRA_CYCLE_TOTAL_MS = 20 * 60 * 1000; // 20:00 autonomous window
@@ -33,6 +50,8 @@ export const COBRA_WARNING_WINDOW_MS = 10 * 60 * 1000; // Final 10:00 (600s) tri
 interface CobraMillionDollarPanelProps {
   isOwner: boolean;
   ownerEmail: string;
+  ownerVoiceProfile: OwnerVoiceProfile | null;
+  onlineEmployeesCount: number;
   enabled: boolean;
   safetyStatus: CobraSafetyStatus;
   deadlineAt: number | null;
@@ -43,6 +62,8 @@ interface CobraMillionDollarPanelProps {
   activePhone: string;
   activeOrderId: string | null;
   phoneLookups: PhoneLookupResult[];
+  onSaveOwnerVoiceProfile: (profile: OwnerVoiceProfile) => void;
+  onClearOwnerVoiceProfile: () => void;
   onChangeActivePhone: (phone: string) => void;
   onTracePhone: (phone: string, preferredOrderId?: string | null) => PhoneLookupResult;
   onTriggerPendingAiReplyNow: (assignmentId: string) => void;
@@ -65,6 +86,8 @@ const QUICK_COBRA_COMMANDS = [
 export function CobraMillionDollarPanel({
   isOwner,
   ownerEmail,
+  ownerVoiceProfile,
+  onlineEmployeesCount,
   enabled,
   safetyStatus,
   deadlineAt,
@@ -75,6 +98,8 @@ export function CobraMillionDollarPanel({
   activePhone,
   activeOrderId,
   phoneLookups,
+  onSaveOwnerVoiceProfile,
+  onClearOwnerVoiceProfile,
   onChangeActivePhone,
   onTracePhone,
   onTriggerPendingAiReplyNow,
@@ -89,6 +114,27 @@ export function CobraMillionDollarPanel({
 }: CobraMillionDollarPanelProps) {
   const [now, setNow] = useState(() => Date.now());
   const [localPhone, setLocalPhone] = useState(activePhone);
+  const [voiceConsentChecked, setVoiceConsentChecked] = useState(
+    Boolean(ownerVoiceProfile?.consentConfirmed)
+  );
+  const [voiceLabelDraft, setVoiceLabelDraft] = useState(
+    ownerVoiceProfile?.label || 'Owner Primary Voice'
+  );
+  const [voiceStatusMsg, setVoiceStatusMsg] = useState<string | null>(null);
+  const [voiceErrorMsg, setVoiceErrorMsg] = useState<string | null>(null);
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const [sessionPreviewUrl, setSessionPreviewUrl] = useState<string | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordingStartedAtRef = useRef<number>(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const voiceAdapter = useMemo(() => createVoiceSynthesisAdapter(), []);
+  const telephonyMode = getTelephonyProviderMode();
+  const telephonyLabel = getTelephonyProviderLabel(telephonyMode);
+  const voiceProviderLabel = getVoiceProviderDisplayLabel(ownerEmail);
 
   useEffect(() => {
     setLocalPhone(activePhone);
@@ -98,6 +144,20 @@ export function CobraMillionDollarPanel({
     const t = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(t);
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current);
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        try {
+          recorderRef.current.stop();
+        } catch {
+          // Ignore teardown errors
+        }
+      }
+      if (sessionPreviewUrl) URL.revokeObjectURL(sessionPreviewUrl);
+    };
+  }, [sessionPreviewUrl]);
 
   if (!isOwner) {
     return (
@@ -142,6 +202,175 @@ export function CobraMillionDollarPanel({
     (a) => a.status === 'active' && typeof a.pendingAiReplyAt === 'number' && a.pendingAiReplyAt > 0
   );
 
+  async function enrollVoiceBlob(
+    blob: Blob,
+    source: 'recorded' | 'uploaded',
+    fileName: string,
+    durationSec?: number
+  ) {
+    if (!isOwner) return;
+    if (!voiceConsentChecked) {
+      setVoiceErrorMsg(
+        'Please tick the Owner voice consent checkbox before saving your sample.'
+      );
+      return;
+    }
+    setVoiceErrorMsg(null);
+    setVoiceStatusMsg('Enrolling Owner voice profile…');
+
+    let sampleDataUrl: string | null = null;
+    if (blob.size <= MAX_LOCAL_VOICE_SAMPLE_BYTES) {
+      sampleDataUrl = await new Promise<string | null>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    if (sessionPreviewUrl) URL.revokeObjectURL(sessionPreviewUrl);
+    const previewUrl = URL.createObjectURL(blob);
+    setSessionPreviewUrl(previewUrl);
+
+    const nowIso = new Date().toISOString();
+    const draftProfile: OwnerVoiceProfile = {
+      profileId: `owner_voice_${Date.now()}`,
+      ownerEmail,
+      label: voiceLabelDraft.trim() || 'Owner Primary Voice',
+      source,
+      mimeType: blob.type || 'audio/webm',
+      fileName,
+      sizeBytes: blob.size,
+      durationSec,
+      sampleDataUrl,
+      storedRemotely: false,
+      consentConfirmed: true,
+      consentConfirmedAt: nowIso,
+      enrolledAt: nowIso,
+      pitch: 0.94,
+      rate: 0.96,
+    };
+
+    const enrolled = await voiceAdapter.enrollOwnerVoice(draftProfile, blob);
+    const finalProfile: OwnerVoiceProfile = {
+      ...draftProfile,
+      profileId: enrolled.profileId,
+      storedRemotely: enrolled.storedRemotely,
+    };
+    onSaveOwnerVoiceProfile(finalProfile);
+    setVoiceStatusMsg(
+      sampleDataUrl || enrolled.storedRemotely
+        ? `Owner voice profile saved (${finalProfile.label}).`
+        : `Owner voice metadata saved for session preview (${Math.round(blob.size / 1024)} KB exceeds 250 KB local cache limit; connect server API for permanent storage).`
+    );
+  }
+
+  async function handleStartRecordingVoice() {
+    if (!isOwner) return;
+    if (!voiceConsentChecked) {
+      setVoiceErrorMsg(
+        'Please tick the Owner voice consent checkbox before recording.'
+      );
+      return;
+    }
+    setVoiceErrorMsg(null);
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setVoiceErrorMsg(
+        'Microphone recording is not available in this browser. Upload an audio file instead.'
+      );
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      recorderRef.current = recorder;
+      recordChunksRef.current = [];
+      setRecordingSec(0);
+      recordingStartedAtRef.current = Date.now();
+      setIsRecordingVoice(true);
+      setVoiceStatusMsg('Recording Owner voice sample… Tap Stop when finished.');
+
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordingSec((s) => s + 1);
+      }, 1000);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recordChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = () => {
+        if (recordTimerRef.current !== null) {
+          window.clearInterval(recordTimerRef.current);
+          recordTimerRef.current = null;
+        }
+        stream.getTracks().forEach((track) => track.stop());
+        setIsRecordingVoice(false);
+        const blob = new Blob(recordChunksRef.current, {
+          type: recorder.mimeType || 'audio/webm',
+        });
+        if (blob.size > 0) {
+          const duration = Math.max(
+            1,
+            Math.round((Date.now() - recordingStartedAtRef.current) / 1000)
+          );
+          void enrollVoiceBlob(
+            blob,
+            'recorded',
+            `owner-voice-${Date.now()}.webm`,
+            duration
+          );
+        }
+      };
+
+      recorder.start();
+    } catch {
+      setIsRecordingVoice(false);
+      setVoiceErrorMsg(
+        'Microphone permission denied or unavailable. You can upload an audio file instead.'
+      );
+    }
+  }
+
+  function handleStopRecordingVoice() {
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.stop();
+    }
+  }
+
+  function handleVoiceFileSelected(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const err = validateOwnerVoiceFile(file);
+    if (err) {
+      setVoiceErrorMsg(err);
+      return;
+    }
+    void enrollVoiceBlob(file, 'uploaded', file.name);
+  }
+
+  function handlePreviewOwnerVoice() {
+    const src = sessionPreviewUrl || ownerVoiceProfile?.sampleDataUrl;
+    if (src) {
+      const audio = new Audio(src);
+      void audio.play().catch(() => {
+        void voiceAdapter.speak({
+          text: `Assalam-o-Alaikum, this is Baba AI using the Owner voice profile for ${ownerEmail}.`,
+          ownerEmail,
+          profile: ownerVoiceProfile,
+          enabled: true,
+        });
+      });
+      return;
+    }
+    void voiceAdapter.speak({
+      text: `Assalam-o-Alaikum, this is Baba AI using the Owner voice profile for ${ownerEmail}.`,
+      ownerEmail,
+      profile: ownerVoiceProfile,
+      enabled: true,
+    });
+  }
+
   function handleDoneAndStartCall() {
     const phoneToUse = localPhone.trim() || latestLookup?.phoneRaw || activeAssignment?.buyerPhone || '';
     const lookup =
@@ -165,6 +394,7 @@ export function CobraMillionDollarPanel({
       addressMissing: lookup.addressMissing,
       whatsappConfirmed: matchedAssign?.whatsappConfirmed,
       whatsappNumber: matchedAssign?.buyerWhatsapp || phoneToUse,
+      fallbackReason: onlineEmployeesCount === 0 ? 'no_employee_available' : 'manual_owner',
       orderMessagesSnapshot: matchedAssign?.aiReplies,
     });
   }
@@ -215,8 +445,19 @@ export function CobraMillionDollarPanel({
                     enabled || isWarning || isOutOfControl ? 'text-white/90' : 'text-gray-600'
                   }`}
                 >
-                  Cloud-style human-like Urdu & English order handler with outgoing-customer-only voice call simulation, auto-saved recordings, 5-minute dispatch SLA coverage, and a 10-minute pre-out-of-control safety guard.
+                  Owner-voiced outgoing fallback call handler when no Employee is online, with a 10-minute human-paced reply queue, auto-saved recordings, and a 10-minute safety warning guard.
                 </p>
+                <div
+                  data-testid="baba-voice-source-label"
+                  className={`inline-flex items-center gap-1.5 mt-2 px-2.5 py-1 rounded-lg text-[11px] font-extrabold border ${
+                    enabled || isWarning || isOutOfControl
+                      ? 'bg-black/25 border-white/25 text-white'
+                      : 'bg-red-50 border-red-200 text-[#991B1B]'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>{voiceProviderLabel}</span>
+                </div>
               </div>
             </div>
 
@@ -296,6 +537,247 @@ export function CobraMillionDollarPanel({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* No-Employee Auto-Fallback Telephony Status */}
+      <div
+        data-testid="baba-no-employee-fallback-card"
+        className={`bg-white rounded-2xl border-2 p-4 sm:p-5 space-y-2.5 ${
+          onlineEmployeesCount === 0 ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Phone className="w-4 h-4 text-[#DC2626] shrink-0" />
+            <h3 className="font-display text-sm sm:text-base font-extrabold text-gray-900">
+              No-Employee Auto-Fallback Outgoing Call
+            </h3>
+          </div>
+          <span
+            className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wide ${
+              onlineEmployeesCount === 0
+                ? 'bg-amber-400 text-[#111827]'
+                : 'bg-emerald-100 text-emerald-800'
+            }`}
+          >
+            {onlineEmployeesCount === 0
+              ? 'Fallback Armed · 0 Staff Online'
+              : `${onlineEmployeesCount} Staff Online`}
+          </span>
+        </div>
+        <p className="text-xs text-gray-600 leading-relaxed">
+          {onlineEmployeesCount === 0
+            ? 'No Employee is currently on duty. Open customer orders automatically trigger an outgoing Baba AI fallback call using the Owner voice profile with recording disclosure.'
+            : 'When all employees go offline or miss shift coverage, Baba AI automatically switches to outgoing customer fallback calls with Owner voice provenance.'}
+        </p>
+        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <span className="px-2 py-0.5 rounded bg-gray-100 border border-gray-200 font-bold text-gray-800">
+            Provider: {telephonyLabel}
+          </span>
+          <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 font-semibold text-emerald-800">
+            Disclosure: Active before recording
+          </span>
+        </div>
+        <p className="text-[11px] text-gray-500">
+          Real PSTN calls and neural voice synthesis require server-side telephony/voice APIs (<code className="font-mono text-[10px]">VITE_TELEPHONY_API_BASE</code> / <code className="font-mono text-[10px]">VITE_VOICE_SYNTHESIS_API_BASE</code>) plus customer call-recording disclosure: &ldquo;{DEFAULT_RECORDING_DISCLOSURE_TEXT}&rdquo;
+        </p>
+        {(() => {
+          const fallbackOrders = assignments.filter(
+            (a) => a.status !== 'completed' && a.aiReason === 'no-employee-fallback'
+          );
+          if (fallbackOrders.length === 0) return null;
+          return (
+            <div className="pt-2 border-t border-amber-200 space-y-2">
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-900">
+                Open Fallback Orders ({fallbackOrders.length})
+              </p>
+              <div className="space-y-1.5">
+                {fallbackOrders.slice(0, 4).map((a) => (
+                  <div
+                    key={a.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-bold text-gray-900 tabular-nums">
+                        {a.orderNumber}
+                      </span>
+                      <span className="text-gray-600 ml-1.5">
+                        · {a.buyerName} ({a.buyerPhone || 'No phone'})
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid={`fallback-call-${a.orderNumber}`}
+                      onClick={() =>
+                        onStartVoiceCall({
+                          orderId: a.orderId,
+                          orderNumber: a.orderNumber,
+                          customerName: a.buyerName,
+                          customerPhone: a.buyerPhone || 'Not provided',
+                          shippingCity: a.buyerCity,
+                          shippingAddress: a.buyerAddress,
+                          totalPkr: a.total,
+                          ownerInstruction,
+                          addressMissing: !a.buyerAddress?.trim(),
+                          whatsappConfirmed: a.whatsappConfirmed,
+                          whatsappNumber: a.buyerWhatsapp || a.buyerPhone,
+                          fallbackReason: 'no_employee_available',
+                          orderMessagesSnapshot: a.aiReplies,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 h-7 px-3 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[11px] font-extrabold cursor-pointer shrink-0"
+                    >
+                      <Phone className="w-3 h-3" />
+                      <span>Call Fallback</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+      </div>
+
+      {/* Owner-Only Voice Sample Enrollment & Consent Guard */}
+      <div
+        data-testid="baba-owner-voice-config"
+        className="bg-white rounded-2xl border-2 border-[#DC2626]/30 p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 className="font-display text-sm sm:text-base font-extrabold text-gray-900">
+              {voiceProviderLabel}
+            </h3>
+            <p className="text-xs text-gray-600 mt-0.5">
+              Only the verified Owner can record or upload a voice sample for Baba AI replies &amp; outgoing fallback calls. Generic staff voices are disabled.
+            </p>
+          </div>
+          <span
+            className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${
+              ownerVoiceProfile
+                ? 'bg-emerald-100 text-emerald-800'
+                : 'bg-red-50 text-[#991B1B] border border-red-200'
+            }`}
+          >
+            {ownerVoiceProfile ? 'Owner Voice Enrolled' : 'Awaiting Sample'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label
+              htmlFor="owner-voice-label"
+              className="text-[11px] font-bold uppercase tracking-wider text-gray-600 block mb-1"
+            >
+              Voice Profile Label
+            </label>
+            <input
+              id="owner-voice-label"
+              type="text"
+              value={voiceLabelDraft}
+              onChange={(e) => setVoiceLabelDraft(e.target.value)}
+              placeholder="Owner Primary Voice"
+              className="w-full h-9 px-3 rounded-xl bg-[#FAFAFA] border border-gray-300 text-xs font-semibold focus:bg-white focus:border-[#DC2626] focus:outline-none"
+            />
+          </div>
+          <div className="flex items-end">
+            <label className="flex items-start gap-2 text-xs text-gray-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                data-testid="owner-voice-consent-checkbox"
+                checked={voiceConsentChecked}
+                onChange={(e) => setVoiceConsentChecked(e.target.checked)}
+                className="mt-0.5 accent-[#DC2626] w-4 h-4 shrink-0"
+              />
+              <span>
+                I confirm this is my own voice (Owner) and consent to using it solely for Baba AI fallback calls with recording disclosure.
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {!isRecordingVoice ? (
+            <button
+              type="button"
+              data-testid="owner-voice-record-button"
+              onClick={() => void handleStartRecordingVoice()}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold cursor-pointer"
+            >
+              <Mic className="w-3.5 h-3.5" />
+              <span>Record Owner Voice</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="owner-voice-stop-button"
+              onClick={handleStopRecordingVoice}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#111827] hover:bg-gray-800 text-white text-xs font-bold cursor-pointer animate-pulse"
+            >
+              <MicOff className="w-3.5 h-3.5" />
+              <span>Stop Recording ({recordingSec}s)</span>
+            </button>
+          )}
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="audio/*"
+            onChange={handleVoiceFileSelected}
+            className="hidden"
+          />
+          <button
+            type="button"
+            data-testid="owner-voice-upload-button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white hover:bg-gray-50 border border-gray-300 text-gray-800 text-xs font-bold cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5 text-[#DC2626]" />
+            <span>Upload Voice Sample</span>
+          </button>
+
+          {ownerVoiceProfile && (
+            <>
+              <button
+                type="button"
+                data-testid="owner-voice-preview-button"
+                onClick={handlePreviewOwnerVoice}
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-[#DC2626] text-xs font-bold cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Preview Voice</span>
+              </button>
+              <button
+                type="button"
+                data-testid="owner-voice-clear-button"
+                onClick={() => {
+                  if (sessionPreviewUrl) {
+                    URL.revokeObjectURL(sessionPreviewUrl);
+                    setSessionPreviewUrl(null);
+                  }
+                  onClearOwnerVoiceProfile();
+                  setVoiceStatusMsg('Owner voice sample removed.');
+                }}
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-gray-200 hover:bg-red-50 text-gray-600 hover:text-[#DC2626] text-xs font-semibold cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Remove</span>
+              </button>
+            </>
+          )}
+        </div>
+
+        {ownerVoiceProfile && (
+          <p className="text-[11px] text-gray-600 bg-[#FAFAFA] border border-gray-200 rounded-xl px-3 py-2">
+            Enrolled: <strong>{ownerVoiceProfile.label}</strong> · {ownerVoiceProfile.source} ({ownerVoiceProfile.fileName}, {Math.max(1, Math.round(ownerVoiceProfile.sizeBytes / 1024))} KB) · Consent logged {new Date(ownerVoiceProfile.consentConfirmedAt).toLocaleString()}
+          </p>
+        )}
+        {voiceErrorMsg && (
+          <p className="text-xs font-semibold text-[#DC2626]">{voiceErrorMsg}</p>
+        )}
+        {voiceStatusMsg && !voiceErrorMsg && (
+          <p className="text-xs font-semibold text-emerald-700">{voiceStatusMsg}</p>
+        )}
       </div>
 
       {/* Dedicated AI Phone Check Bar — Trace + Done -> Start Call */}
@@ -426,49 +908,61 @@ export function CobraMillionDollarPanel({
         )}
       </div>
 
-      {/* Pending Human-Paced AI Replies (1–2 min delay + Test Now) */}
+      {/* Pending 10-Minute Human-Paced AI Replies */}
       {pendingDelayedAssignments.length > 0 && (
         <div
           data-testid="cobra-pending-replies"
-          className="bg-white rounded-2xl border border-amber-300 p-4 space-y-2.5"
+          className="bg-white rounded-2xl border border-amber-300 p-4 space-y-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
               <Clock className="w-4 h-4 text-amber-600" />
               <span>
-                Queued Human-Paced Replies (1–2 min delay · {pendingDelayedAssignments.length})
+                10-Minute Pacing Queue (10:00 per turn · {pendingDelayedAssignments.length} queued)
               </span>
             </div>
             <span className="text-[11px] text-gray-500">
-              Use Test Now for instant demo delivery
+              Send Turn Now bypasses the 10-min wait for demos
             </span>
           </div>
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             {pendingDelayedAssignments.map((a) => {
               const rem = Math.max(0, (a.pendingAiReplyAt || 0) - now);
+              const elapsedPct = Math.max(
+                0,
+                Math.min(100, ((BABA_REPLY_PACE_MS - rem) / BABA_REPLY_PACE_MS) * 100)
+              );
               return (
                 <div
                   key={a.id}
-                  className="rounded-xl bg-amber-50/70 border border-amber-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  className="rounded-xl bg-amber-50/70 border border-amber-200 px-3.5 py-2.5 space-y-2 text-xs"
                 >
-                  <div>
-                    <span className="font-bold text-gray-900">{a.orderNumber}</span>
-                    <span className="text-gray-600 ml-1.5">
-                      Next reply ({a.pendingAiNextStage || 'update'}) in{' '}
-                      <strong className="font-mono text-amber-900 tabular-nums">
-                        {formatSlaCountdown(rem)}
-                      </strong>
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-bold text-gray-900">{a.orderNumber}</span>
+                      <span className="text-gray-600 ml-1.5">
+                        Next paced turn ({a.pendingAiNextStage || 'update'}) in{' '}
+                        <strong className="font-mono text-amber-900 tabular-nums">
+                          {formatSlaCountdown(rem)}
+                        </strong>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid={`cobra-test-now-${a.orderNumber}`}
+                      onClick={() => onTriggerPendingAiReplyNow(a.id)}
+                      className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold cursor-pointer"
+                    >
+                      <Zap className="w-3.5 h-3.5" />
+                      <span>Send Turn Now</span>
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    data-testid={`cobra-test-now-${a.orderNumber}`}
-                    onClick={() => onTriggerPendingAiReplyNow(a.id)}
-                    className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold cursor-pointer"
-                  >
-                    <Zap className="w-3.5 h-3.5" />
-                    <span>Test Now</span>
-                  </button>
+                  <div className="h-1.5 w-full rounded-full bg-amber-100 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-amber-500 transition-all duration-500"
+                      style={{ width: `${elapsedPct}%` }}
+                    />
+                  </div>
                 </div>
               );
             })}
@@ -650,7 +1144,7 @@ export function CobraMillionDollarPanel({
         </div>
 
         <p className="text-[11px] text-gray-500">
-          Voice calls use in-app / browser speech synthesis simulation (no external PSTN telecom charges). Replies post naturally in Urdu & English inside every covered order.
+          Real PSTN calls and neural voice synthesis require server-side telephony/voice APIs plus customer call-recording disclosure. Without them, Baba AI runs browser simulation calibrated to the Owner&apos;s voice profile. Replies advance on a 10-minute pacing queue.
         </p>
       </div>
 
@@ -721,8 +1215,8 @@ export function CobraMillionDollarPanel({
           </p>
           <p className="text-xs text-gray-600">
             {enabled
-              ? 'Currently ON — covering missing staff, sick teammates, replies & outgoing customer calls.'
-              : 'Currently OFF — click ON to activate automatic 5-minute SLA coverage.'}
+              ? 'Currently ON — covering missing staff, 10-minute paced replies & Owner-voiced outgoing fallback calls.'
+              : 'Currently OFF — click ON to activate automatic no-employee fallback coverage.'}
           </p>
         </div>
 

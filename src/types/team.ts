@@ -137,6 +137,15 @@ export interface VoiceCallLog {
   orderMessagesSnapshot?: AiReplyMessage[];
   reviewStatus?: CallReviewStatus;
   reviewNote?: string;
+  /** Voice provenance metadata — Baba AI uses Owner's voice profile ONLY */
+  voiceSource?: 'owner_only';
+  voiceProviderEmail?: string;
+  voiceProfileLabel?: string;
+  /** Telephony adapter metadata */
+  providerMode?: 'twilio_sip_api' | 'browser_simulation';
+  providerCallSid?: string | null;
+  recordingDisclosed?: boolean;
+  fallbackReason?: 'no_employee_available' | 'sick_cover' | 'staff_shortage' | 'manual_owner';
 }
 
 export interface AiReplyContext {
@@ -148,14 +157,13 @@ export interface AiReplyContext {
   ownerInstruction?: string;
 }
 
-export const COBRA_REPLY_MIN_DELAY_MS = 60 * 1000; // 1 minute human-paced delay
-export const COBRA_REPLY_MAX_DELAY_MS = 120 * 1000; // 2 minutes human-paced delay
+/** 10-minute human-paced reply cadence per turn inside Baba AI (600,000 ms). */
+export const BABA_REPLY_PACE_MS = 10 * 60 * 1000;
+export const COBRA_REPLY_MIN_DELAY_MS = BABA_REPLY_PACE_MS;
+export const COBRA_REPLY_MAX_DELAY_MS = BABA_REPLY_PACE_MS;
 
 export function pickHumanPacedDelayMs(): number {
-  return (
-    COBRA_REPLY_MIN_DELAY_MS +
-    Math.floor(Math.random() * (COBRA_REPLY_MAX_DELAY_MS - COBRA_REPLY_MIN_DELAY_MS))
-  );
+  return BABA_REPLY_PACE_MS;
 }
 
 export interface OrderAssignment {
@@ -182,7 +190,7 @@ export interface OrderAssignment {
   handledByAI?: boolean;
   aiStage?: AiStage;
   aiReplies?: AiReplyMessage[];
-  aiReason?: 'sick-cover' | 'staff-shortage' | 'manual';
+  aiReason?: 'sick-cover' | 'staff-shortage' | 'no-employee-fallback' | 'manual';
   pendingAiReplyAt?: number | null;
   pendingAiNextStage?: AiStage | null;
 }
@@ -295,7 +303,7 @@ export function buildConversationalSupportReply(
     sender: 'ai',
     stage: 'reply',
     urduText: `بہت شکریہ ${nameUr}آپ کے پیغام کا! بابا اے آئی (Baba AI) نے اسے آرڈر (${orderNumber}) کے ساتھ نوٹ کر لیا ہے اور ہم فوراً آپ کی ہر ممکن مدد کر رہے ہیں۔`,
-    englishText: `Thanks for reaching out, ${nameEn}Baba AI (بابا) has your note right beside order ${orderNumber}. Everything is on track within our 5-minute response window — feel free to ask anything else or start a Voice Call anytime!`,
+    englishText: `Thanks for reaching out, ${nameEn}Baba AI (بابا) has your note right beside order ${orderNumber}. Automated updates follow our 10-minute paced reply queue — feel free to ask anything else anytime!`,
     timestamp: now,
   };
 }
@@ -402,6 +410,7 @@ export function buildDirectTeamInviteUrl(
   const params = new URLSearchParams();
   if (memberOrEmail.inviteToken) params.set('invite', memberOrEmail.inviteToken);
   if (cleanEmail) params.set('email', cleanEmail);
+  params.set('role', 'EMPLOYEE');
   const qs = params.toString();
   return qs ? `${base}?${qs}#team` : `${base}#team`;
 }
@@ -417,6 +426,7 @@ export function buildTeamInviteActionUrl(
   const params = new URLSearchParams();
   if (member.inviteToken) params.set('invite', member.inviteToken);
   params.set('email', member.email.trim().toLowerCase());
+  params.set('role', 'EMPLOYEE');
   params.set('action', action);
   return `${base}?${params.toString()}#team`;
 }

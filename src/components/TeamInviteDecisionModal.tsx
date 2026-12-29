@@ -1,4 +1,4 @@
-import { CheckCircle2, Clock, ShieldCheck, X } from 'lucide-react';
+import { CheckCircle2, Clock, Download, ShieldCheck, X } from 'lucide-react';
 import { formatDutyWindow, type TeamMember } from '../types/team';
 
 interface TeamInviteDecisionModalProps {
@@ -9,8 +9,12 @@ interface TeamInviteDecisionModalProps {
 
 /**
  * Instant, zero-code-entry invitation confirmation modal shown on frame 1 when
- * an invited teammate opens `?invite=TOKEN&email=...#team` without choosing
- * `OK` or `No thanks` directly in Gmail yet.
+ * an invited teammate opens `?invite=TOKEN&email=...&role=EMPLOYEE#team`
+ * without clicking `Yes` or `No` directly inside Gmail yet.
+ *
+ * Note: Browsers block silent auto-downloads, so tapping `Yes` activates
+ * the EMPLOYEE role immediately and triggers the native PWA Install prompt
+ * (user gesture) instead of downloading silently.
  */
 export function TeamInviteDecisionModal({
   member,
@@ -38,7 +42,7 @@ export function TeamInviteDecisionModal({
                 TEAM INVITE
               </span>
               <h2 className="font-display text-lg font-extrabold leading-tight mt-0.5">
-                Join Big Bazaar Team?
+                Join as Employee?
               </h2>
             </div>
           </div>
@@ -81,27 +85,30 @@ export function TeamInviteDecisionModal({
             </div>
           </div>
 
-          <p className="text-[11px] text-gray-500 leading-snug">
-            Tap <strong>OK</strong> to activate your <strong>EMPLOYEE</strong> badge and open your Alerts immediately. Tap <strong>No thanks</strong> to stay a regular shopper (<strong>PEOPLE PERSON</strong>).
-          </p>
+          <div className="rounded-lg bg-red-50/70 border border-red-100 px-3 py-2 flex items-start gap-2 text-[11px] text-gray-700">
+            <Download className="w-3.5 h-3.5 text-[#DC2626] shrink-0 mt-0.5" />
+            <span>
+              Tapping <strong>Yes</strong> activates <strong>EMPLOYEE</strong>, opens <strong>Alerts</strong>, and prompts you to install the app (browsers block silent auto-downloads).
+            </span>
+          </div>
 
           <div className="flex items-center gap-2.5 pt-1">
             <button
               type="button"
-              data-testid="invite-decision-ok-button"
+              data-testid="invite-decision-yes-button"
               onClick={() => onAccept(member)}
               className="flex-1 h-11 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>OK</span>
+              <span>Yes</span>
             </button>
             <button
               type="button"
-              data-testid="invite-decision-decline-button"
+              data-testid="invite-decision-no-button"
               onClick={() => onDecline(member)}
               className="flex-1 h-11 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-[#111827] text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <span>No thanks</span>
+              <span>No</span>
             </button>
           </div>
         </div>

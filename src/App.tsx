@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Gift, Truck, X } from 'lucide-react';
+import { ArrowLeft, Download, Gift, Share, Truck, X } from 'lucide-react';
 import { ActiveSalesStrip } from './components/ActiveSalesStrip';
 import { BottomNav } from './components/BottomNav';
 import type { SavedShippingInfo } from './components/CartCheckoutDrawer';
@@ -40,6 +40,13 @@ import {
   type AliLogEntry,
   type AliSecurityStatus,
 } from './utils/aliGuard';
+import { usePWAInstall } from './hooks/usePWAInstall';
+import {
+  fetchSharedOrderAlerts,
+  publishAssignmentUpdate,
+  publishOrderAlert,
+  subscribeOrderAlerts,
+} from './utils/orderAlertsSync';
 import { stopSpeechSafe } from './utils/speech';
 import { flushStorageWrites, scheduleStorageWrite } from './utils/storage';
 import { acceptTeamInviteViaApi, declineTeamInviteViaApi } from './utils/teamInviteEmail';
@@ -92,6 +99,7 @@ import {
   type VoiceCallLog,
 } from './types/team';
 import { lookupPhoneRegion, type PhoneLookupResult } from './utils/phoneLookup';
+import type { OwnerVoiceProfile } from './utils/voiceSynthesisAdapter';
 import {
   OWNER_EMAIL,
   isOwnerEmail,
@@ -144,6 +152,7 @@ const STORAGE_KEYS = {
   sickReports: 'big_bazaar_sick_reports_v1',
   staffShortageAi: 'big_bazaar_staff_shortage_ai_v1',
   ownerAiInstruction: 'big_bazaar_owner_ai_instruction_v1',
+  ownerVoiceProfile: 'big_bazaar_owner_voice_profile_v1',
   callLogs: 'big_bazaar_voice_call_logs_v1',
   cobraSafetyStatus: 'big_bazaar_cobra_safety_status_v1',
   cobraDeadlineAt: 'big_bazaar_cobra_deadline_v1',
@@ -160,6 +169,7 @@ const STORAGE_KEYS = {
   aliMonitoring: 'big_bazaar_ali_monitoring_v1',
   aliSecurityStatus: 'big_bazaar_ali_security_status_v1',
   aliToken: 'big_bazaar_ali_token_v1',
+  likedProducts: 'big_bazaar_liked_products_v1',
 } as const;
 
 const LEGACY_KEYS = {
@@ -362,6 +372,9 @@ function MarketplaceApp() {
       LEGACY_KEYS.reviews
     )
   );
+  const [likedProductIds, setLikedProductIds] = useState<string[]>(() =>
+    readStorage<string[]>(STORAGE_KEYS.likedProducts, [])
+  );
   const [savedShipping, setSavedShipping] = useState<SavedShippingInfo>(() =>
     readStorage<SavedShippingInfo>(
       STORAGE_KEYS.shipping,
@@ -425,6 +438,9 @@ function MarketplaceApp() {
   });
   const [openOrderAssignmentId, setOpenOrderAssignmentId] = useState<string | null>(null);
   const [voiceCallTarget, setVoiceCallTarget] = useState<VoiceCallTarget | null>(null);
+  const [ownerVoiceProfile, setOwnerVoiceProfile] = useState<OwnerVoiceProfile | null>(() =>
+    readStorage<OwnerVoiceProfile | null>(STORAGE_KEYS.ownerVoiceProfile, null)
+  );
 
   const [cartOpen, setCartOpen] = useState(false);
   const [cartStep, setCartStep] = useState<'cart' | 'checkout'>('cart');
@@ -440,6 +456,8 @@ function MarketplaceApp() {
   const [pendingDecisionInvite, setPendingDecisionInvite] = useState<TeamMember | null>(
     () => initialBoot.resolution.pendingDecisionInvite
   );
+  const pwaInstall = usePWAInstall();
+  const [showPostJoinInstallBanner, setShowPostJoinInstallBanner] = useState(false);
   const [selectedCoinPack, setSelectedCoinPack] = useState<CoinPack | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [unlockModalPanel, setUnlockModalPanel] = useState<LockedPanelType | null>(null);
@@ -628,6 +646,10 @@ function MarketplaceApp() {
   }, [reviewsByProduct]);
 
   useEffect(() => {
+    scheduleStorageWrite(STORAGE_KEYS.likedProducts, likedProductIds, 500);
+  }, [likedProductIds]);
+
+  useEffect(() => {
     scheduleStorageWrite(STORAGE_KEYS.shipping, savedShipping, 500);
   }, [savedShipping]);
 
@@ -655,6 +677,10 @@ function MarketplaceApp() {
   useEffect(() => {
     scheduleStorageWrite(STORAGE_KEYS.callLogs, callLogs, 6000);
   }, [callLogs]);
+
+  useEffect(() => {
+    scheduleStorageWrite(STORAGE_KEYS.ownerVoiceProfile, ownerVoiceProfile, 500);
+  }, [ownerVoiceProfile]);
 
   useEffect(() => {
     scheduleStorageWrite(STORAGE_KEYS.cobraSafetyStatus, cobraSafetyStatus, 2000);
@@ -759,6 +785,78 @@ function MarketplaceApp() {
     return () => window.removeEventListener('hashchange', handleTeamHashChange);
   }, [verifiedEmail, teamMembers, teamInvites, kickedEmails]);
 
+  // Live shared Order/Alerts store sync (BroadcastChannel + storage event + optional remote API).
+  // Ensures placed customer orders arrive immediately in Owner & assigned Employee Alerts.
+  useEffect(() => {
+    const unsubscribe = subscribeOrderAlerts({
+      onNewOrderAlert: (incomingOrder, incomingAssignment) => {
+        setOrders((prev) =>
+          prev.some((o) => o.id === incomingOrder.id) ? prev : [incomingOrder, ...prev]
+        );
+        setOrderAssignments((prev) =>
+          prev.some((a) => a.id === incomingAssignment.id)
+            ? prev
+            : [incomingAssignment, ...prev]
+        );
+        if (
+          isOwnerRef.current ||
+          (currentTeamMate &&
+            incomingAssignment.assignedEmail &&
+            incomingAssignment.assignedEmail.toLowerCase() ===
+              currentTeamMate.email.toLowerCase())
+        ) {
+          const isFallback =
+            isOwnerRef.current && incomingAssignment.aiReason === 'no-employee-fallback';
+          notify(
+            isFallback
+              ? `No employee online — Baba AI fallback ready for ${incomingAssignment.orderNumber}!`
+              : `New order alert: ${incomingAssignment.orderNumber}!`,
+            'success',
+            {
+              label: 'Open',
+              onClick: () => setOpenOrderAssignmentId(incomingAssignment.id),
+            }
+          );
+        }
+      },
+      onAssignmentUpdated: (updated) => {
+        setOrderAssignments((prev) => {
+          const exists = prev.some((a) => a.id === updated.id);
+          return exists
+            ? prev.map((a) => (a.id === updated.id ? updated : a))
+            : [updated, ...prev];
+        });
+      },
+      onStorageSnapshot: (snapshot) => {
+        setOrderAssignments(snapshot);
+      },
+    });
+
+    if (isOwner || currentTeamMate) {
+      void fetchSharedOrderAlerts().then((remote) => {
+        if (!remote) return;
+        if (remote.orders.length > 0) {
+          setOrders((prev) => {
+            const seen = new Set(prev.map((o) => o.id));
+            const fresh = remote.orders.filter((o) => !seen.has(o.id));
+            return fresh.length > 0 ? [...fresh, ...prev] : prev;
+          });
+        }
+        if (remote.assignments.length > 0) {
+          setOrderAssignments((prev) => {
+            const map = new Map(prev.map((a) => [a.id, a]));
+            for (const item of remote.assignments) {
+              map.set(item.id, item);
+            }
+            return Array.from(map.values()).sort((a, b) => b.assignedAt - a.assignedAt);
+          });
+        }
+      });
+    }
+
+    return unsubscribe;
+  }, [isOwner, currentTeamMate]);
+
   // Monitor active on-duty Employee presence (visibilitychange / window blur)
   // with a 2-second grace debounce before triggering the Owner's Duty Absence Alarm.
   const lastBlurAlarmRef = useRef<number>(0);
@@ -858,7 +956,7 @@ function MarketplaceApp() {
         }
       }
 
-      // 2. Auto-transition expired 5-minute SLA timers & Baba AI 1–2 min replies
+      // 2. Auto-transition expired 5-minute SLA timers & Baba AI 10-minute paced replies
       const currentAssignments = orderAssignmentsRef.current;
       let needsUpdate = false;
       for (const a of currentAssignments) {
@@ -887,7 +985,7 @@ function MarketplaceApp() {
         const next = prev.map((a) => {
           if (a.status !== 'active') return a;
 
-          // Baba AI automated progression with 1–2 min human-paced reply delays
+          // Baba AI automated progression with 10-minute pacing queue per turn
           if (a.handledByAI) {
             const replies = a.aiReplies ? [...a.aiReplies] : [];
             const ctx = {
@@ -1214,11 +1312,13 @@ function MarketplaceApp() {
       })
     );
 
-    // Route new order to an active on-duty teammate OR automatically to AI when Staff Shortage Mode is ON
+    // Route new order to an active on-duty teammate OR automatically to Baba AI
+    // fallback (Owner-voiced outgoing customer call + 10-minute pacing queue)
     const assignedMember = pickOnDutyTeammate(teamMembers, orderAssignments);
     const assignedAt = Date.now();
     const sickCover = Boolean(assignedMember?.aiCoverActive);
-    const aiCovering = sickCover || staffShortageAiMode;
+    const noEmployeeAvailable = !assignedMember;
+    const aiCovering = sickCover || staffShortageAiMode || noEmployeeAvailable;
     const itemCount = cart.reduce((sum, it) => sum + it.quantity, 0);
     const ctx = {
       buyerName: order.buyerName,
@@ -1245,20 +1345,24 @@ function MarketplaceApp() {
       assignedEmail: assignedMember ? assignedMember.email : null,
       assignedName: assignedMember
         ? assignedMember.name
-        : staffShortageAiMode
-        ? 'Baba AI (بابا) · Staff Shortage'
-        : 'Owner (No Teammate On Duty)',
+        : noEmployeeAvailable
+        ? 'Baba AI (بابا) · No-Employee Fallback'
+        : 'Baba AI (بابا) · Staff Shortage',
       assignedRole: assignedMember
         ? assignedMember.roleLabel
-        : staffShortageAiMode
-        ? 'Baba AI (بابا)'
-        : 'Owner Queue',
+        : 'Baba AI (Owner Voice)',
       assignedAt,
       deadlineAt: assignedAt + ORDER_SLA_MS,
       status: 'active',
       dismissedBanner: false,
       handledByAI: aiCovering,
-      aiReason: sickCover ? 'sick-cover' : staffShortageAiMode ? 'staff-shortage' : undefined,
+      aiReason: sickCover
+        ? 'sick-cover'
+        : noEmployeeAvailable
+        ? 'no-employee-fallback'
+        : staffShortageAiMode
+        ? 'staff-shortage'
+        : undefined,
       aiStage: aiCovering ? 'received' : undefined,
       aiReplies: aiCovering ? [buildAiReply('received', order.orderNumber, ctx)] : undefined,
       pendingAiNextStage: aiCovering ? 'verifying' : null,
@@ -1268,19 +1372,67 @@ function MarketplaceApp() {
     setSavedShipping(payload.shipping);
     setOrders((prev) => [order, ...prev]);
     setOrderAssignments((prev) => [assignment, ...prev]);
+    // Push immediately into shared order/alerts adapter (zero debounce lag)
+    publishOrderAlert({ order, assignment });
     setCart([]);
-    notify(
-      aiCovering
-        ? `Order ${order.orderNumber} picked up by Baba AI (بابا) (5:00 SLA active)!`
-        : assignedMember
-        ? `Order ${order.orderNumber} routed to ${assignedMember.name} (5:00 timer started)!`
-        : `Order ${order.orderNumber} placed and queued for Owner (5:00 timer started).`,
-      'success',
-      {
-        label: 'Open',
-        onClick: () => setOpenOrderAssignmentId(assignment.id),
-      }
-    );
+
+    // No-Employee Auto-Fallback: trigger outgoing customer call ONLY in Owner context
+    // (never exposes Baba AI or call modal to regular customers).
+    if (noEmployeeAvailable && isOwner) {
+      setVoiceCallTarget({
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        customerName: order.buyerName,
+        customerPhone: order.shippingPhone || 'Not provided',
+        shippingCity: order.shippingCity,
+        shippingAddress: order.shippingAddress,
+        totalPkr: order.total,
+        ownerInstruction: ownerAiInstruction,
+        addressMissing: !order.shippingAddress?.trim(),
+        whatsappConfirmed: Boolean(order.whatsappConfirmed),
+        whatsappNumber: order.whatsappNumber || order.shippingPhone,
+        fallbackReason: 'no_employee_available',
+        orderMessagesSnapshot: assignment.aiReplies,
+      });
+    }
+
+    // STRICT ROLE-GATED ORDER NOTIFICATIONS:
+    // ONLY Owner & assigned Employee see Alerts, routing, SLA timers, or "Open".
+    // Regular PEOPLE PERSON customers receive a clean storefront confirmation ONLY.
+    if (isOwner) {
+      notify(
+        noEmployeeAvailable
+          ? `No employee online! Order ${order.orderNumber} triggered Baba AI Owner-voiced outgoing fallback call.`
+          : aiCovering
+          ? `Order ${order.orderNumber} picked up by Baba AI (بابا) (10-min pacing active)!`
+          : assignedMember
+          ? `Order ${order.orderNumber} routed to ${assignedMember.name} (5:00 timer started)!`
+          : `Order ${order.orderNumber} placed and queued for Owner.`,
+        'success',
+        {
+          label: 'Open',
+          onClick: () => setOpenOrderAssignmentId(assignment.id),
+        }
+      );
+    } else if (
+      currentTeamMate &&
+      assignment.assignedEmail &&
+      assignment.assignedEmail.toLowerCase() === currentTeamMate.email.toLowerCase()
+    ) {
+      notify(
+        `Order ${order.orderNumber} placed & assigned to your shift.`,
+        'success',
+        {
+          label: 'Open',
+          onClick: () => setOpenOrderAssignmentId(assignment.id),
+        }
+      );
+    } else {
+      notify(
+        `Order ${order.orderNumber} placed successfully! Thank you for shopping with Big Bazaar.`,
+        'success'
+      );
+    }
     return order;
   }
 
@@ -1320,12 +1472,22 @@ function MarketplaceApp() {
       ...prev.filter((inv) => inv.email.toLowerCase() !== cleanEmail),
     ]);
     notify(
-      `Invite ready for ${cleanEmail}. Send via Gmail so they can tap OK or No thanks.`,
+      `Invite ready for ${cleanEmail}. Send via Gmail so they can tap Yes or No.`,
       'success'
     );
   }
 
   function handleAcceptTeamInvite(member: TeamMember) {
+    // Trigger browser's native PWA install prompt inside the user's "Yes" gesture
+    // (browsers block silent auto-downloads without user confirmation).
+    if (!pwaInstall.isInstalled) {
+      if (pwaInstall.isInstallable) {
+        void pwaInstall.install();
+      } else {
+        setShowPostJoinInstallBanner(true);
+      }
+    }
+
     const joinedIso = new Date().toISOString();
     const targetEmail = member.email.trim().toLowerCase();
     setTeamMembers((prev) =>
@@ -1350,7 +1512,7 @@ function MarketplaceApp() {
       inviteToken: member.inviteToken || '',
       email: member.email,
     });
-    notify(`Welcome ${member.name}! EMPLOYEE badge activated immediately.`, 'success');
+    notify(`Welcome ${member.name}! EMPLOYEE badge activated & Alerts opened.`, 'success');
   }
 
   function handleDeclineTeamInvite(member: TeamMember) {
@@ -1682,6 +1844,8 @@ function MarketplaceApp() {
               ownerInstruction: ownerAiInstruction,
             }),
           ],
+          pendingAiNextStage: 'verifying',
+          pendingAiReplyAt: nowMs + pickHumanPacedDelayMs(),
           dismissedBanner: false,
         };
       })
@@ -1727,7 +1891,23 @@ function MarketplaceApp() {
     );
   }
 
+  function handleSaveOwnerVoiceProfile(profile: OwnerVoiceProfile) {
+    if (!isOwner) {
+      notify('Only the Owner can configure Baba AI voice.', 'error');
+      return;
+    }
+    setOwnerVoiceProfile(profile);
+    notify(`Owner voice profile saved (${profile.label}).`, 'success');
+  }
+
+  function handleClearOwnerVoiceProfile() {
+    if (!isOwner) return;
+    setOwnerVoiceProfile(null);
+    notify('Owner voice profile removed.', 'info');
+  }
+
   function handleSaveCallLog(log: VoiceCallLog) {
+    if (!isOwner) return;
     setCallLogs((prev) => [log, ...prev].slice(0, 50));
     notify(
       `Auto-saved Baba AI outgoing call for ${log.orderNumber} (${log.durationSec}s) in Baba AI Recordings.`,
@@ -1792,6 +1972,8 @@ function MarketplaceApp() {
                 ownerInstruction: ownerAiInstruction,
               }),
             ],
+            pendingAiNextStage: 'verifying',
+            pendingAiReplyAt: nowMs + pickHumanPacedDelayMs(),
             dismissedBanner: false,
           };
         })
@@ -1919,7 +2101,7 @@ function MarketplaceApp() {
     setTeamMembers((prev) =>
       prev.map((m) => (m.id === memberId ? { ...m, steppedAway: false } : m))
     );
-    if (member) {
+    if (member && (isOwner || currentTeamMate?.id === memberId)) {
       notify(`${member.name} is back On Duty.`, 'success');
     }
   }
@@ -1966,13 +2148,16 @@ function MarketplaceApp() {
       notify('Order "Done" button is restricted strictly to verified Employees.', 'error');
       return;
     }
+    const updatedTarget: OrderAssignment = {
+      ...target,
+      status: 'completed',
+      completedAt: Date.now(),
+      dismissedBanner: true,
+    };
     setOrderAssignments((prev) =>
-      prev.map((a) =>
-        a.id === assignmentId
-          ? { ...a, status: 'completed', completedAt: Date.now(), dismissedBanner: true }
-          : a
-      )
+      prev.map((a) => (a.id === assignmentId ? updatedTarget : a))
     );
+    publishAssignmentUpdate(updatedTarget);
     setOrders((prev) =>
       prev.map((o) =>
         o.id === target.orderId && o.status === 'Pending'
@@ -1986,25 +2171,24 @@ function MarketplaceApp() {
   function handleReassignOrder(assignmentId: string, nextMemberId: string) {
     if (!isOwner) return;
     const member = teamMembers.find((m) => m.id === nextMemberId);
-    if (!member) return;
+    const existing = orderAssignments.find((a) => a.id === assignmentId);
+    if (!member || !existing) return;
     const nowMs = Date.now();
+    const updatedAssignment: OrderAssignment = {
+      ...existing,
+      assignedMemberId: member.id,
+      assignedEmail: member.email,
+      assignedName: member.name,
+      assignedRole: member.roleLabel,
+      assignedAt: nowMs,
+      deadlineAt: nowMs + ORDER_SLA_MS,
+      status: 'active',
+      dismissedBanner: false,
+    };
     setOrderAssignments((prev) =>
-      prev.map((a) =>
-        a.id === assignmentId
-          ? {
-              ...a,
-              assignedMemberId: member.id,
-              assignedEmail: member.email,
-              assignedName: member.name,
-              assignedRole: member.roleLabel,
-              assignedAt: nowMs,
-              deadlineAt: nowMs + ORDER_SLA_MS,
-              status: 'active',
-              dismissedBanner: false,
-            }
-          : a
-      )
+      prev.map((a) => (a.id === assignmentId ? updatedAssignment : a))
     );
+    publishAssignmentUpdate(updatedAssignment);
     notify(
       `Reassigned order to ${member.name} with a fresh 5:00 timer${
         isMemberOnDuty(member) ? ' (On Duty).' : ' (Off Duty).'
@@ -2014,6 +2198,10 @@ function MarketplaceApp() {
   }
 
   function handleDismissBanner(assignmentId: string) {
+    const existing = orderAssignments.find((a) => a.id === assignmentId);
+    if (existing) {
+      publishAssignmentUpdate({ ...existing, dismissedBanner: true });
+    }
     setOrderAssignments((prev) =>
       prev.map((a) => (a.id === assignmentId ? { ...a, dismissedBanner: true } : a))
     );
@@ -2329,9 +2517,46 @@ function MarketplaceApp() {
 
   // ---- Ali AI (علی) — Owner-Only Lag-Recovery & Security Guard Handlers ----
 
+  const likedProductSet = useMemo(() => new Set(likedProductIds), [likedProductIds]);
+
+  const handleToggleLikeProduct = useCallback((productId: string) => {
+    setLikedProductIds((prev) =>
+      prev.includes(productId)
+        ? prev.filter((id) => id !== productId)
+        : [productId, ...prev]
+    );
+  }, []);
+
+  const onlineEmployeesCount = useMemo(
+    () => teamMembers.filter((m) => isMemberOnDuty(m) && !m.steppedAway).length,
+    [teamMembers]
+  );
+
+  const aliConnectedStats = useMemo(() => {
+    let reviewsCount = 0;
+    for (const list of Object.values(reviewsByProduct)) {
+      reviewsCount += Array.isArray(list) ? list.length : 0;
+    }
+    let cartItemsCount = 0;
+    for (const item of cart) {
+      cartItemsCount += item.quantity;
+    }
+    return {
+      productsCount: products.length,
+      activeOrdersCount: orderAssignments.filter((a) => a.status === 'active').length,
+      activeTeamCount: teamMembers.filter((m) => m.active).length,
+      activeSalesCount: saleSlots.filter((s) => s.active && s.percent > 0).length,
+      likedProductsCount: likedProductIds.length,
+      reviewsCount,
+      cartItemsCount,
+      totalOrdersCount: orders.length,
+    };
+  }, [products, orderAssignments, teamMembers, saleSlots, likedProductIds, reviewsByProduct, cart, orders]);
+
   const runAliSoftRestart = useCallback(
     (reason: string, category: AliEventCategory = 'restart', frameDeltaMs?: number) => {
-      // 1. Flush throttled writes safely so zero critical localStorage data is lost
+      if (!isOwnerRef.current) return;
+      // 1. Flush throttled writes safely so zero critical localStorage data (incl. likes/reviews) is lost
       flushStorageWrites();
       // 2. Stop non-essential speech & clear transient overlays
       stopSpeechSafe();
@@ -2368,14 +2593,13 @@ function MarketplaceApp() {
           )
         )
       );
-      if (isOwner) {
-        notify('Ali AI (علی) completed a Soft App Restart safely — your data is preserved.', 'success');
-      }
+      notify('Ali AI (علی) completed a Soft App Restart safely — your data is preserved.', 'success');
     },
-    [isOwner]
+    []
   );
 
   function handleAliReportLagComplaint() {
+    if (!isOwner) return;
     runAliSoftRestart(
       'Owner reported UI lag complaint — immediate preventive recovery initiated',
       'lag',
@@ -2384,6 +2608,7 @@ function MarketplaceApp() {
   }
 
   function handleAliForceSafeReload() {
+    if (!isOwner) return;
     const entry = createAliLogEntry(
       'restart',
       'info',
@@ -2445,6 +2670,7 @@ function MarketplaceApp() {
   }, [isOwner]);
 
   function handleAliSimulateTamperTest() {
+    if (!isOwner) return;
     const nextToken = createAliSessionToken();
     setAliSessionToken(nextToken);
     setAliSecurityStatus('locked');
@@ -2467,6 +2693,7 @@ function MarketplaceApp() {
   }
 
   function handleAliSimulateRequestBurst() {
+    if (!isOwner) return;
     const now = Date.now();
     aliActionTimestampsRef.current = [
       ...aliActionTimestampsRef.current.filter((t) => now - t < ALI_BURST_WINDOW_MS),
@@ -2491,6 +2718,7 @@ function MarketplaceApp() {
   }
 
   function handleAliRotateTokenAndUnlock() {
+    if (!isOwner) return;
     const nextToken = createAliSessionToken();
     setAliSessionToken(nextToken);
     setAliSecurityStatus('secure');
@@ -2508,9 +2736,9 @@ function MarketplaceApp() {
     notify('Session verified, unlocked, and active token rotated by Ali AI.', 'success');
   }
 
-  // Lightweight requestAnimationFrame stall detector (refs only — zero per-frame React re-renders)
+  // Lightweight requestAnimationFrame stall detector (Owner-only, refs only — zero per-frame React re-renders)
   useEffect(() => {
-    if (!aliMonitoringEnabled) return;
+    if (!aliMonitoringEnabled || !isOwner) return;
     let rafId = 0;
     let lastTs = performance.now();
     let cancelled = false;
@@ -2545,7 +2773,7 @@ function MarketplaceApp() {
       cancelled = true;
       window.cancelAnimationFrame(rafId);
     };
-  }, [aliMonitoringEnabled, runAliSoftRestart]);
+  }, [aliMonitoringEnabled, isOwner, runAliSoftRestart]);
 
   // Periodically sync ref telemetry into React state ONLY while Owner views Ali AI tab
   useEffect(() => {
@@ -2643,9 +2871,56 @@ function MarketplaceApp() {
 
       <TopOrderBanner
         assignment={activeBannerAssignment}
+        isOwner={isOwner}
         onOpenOrder={(assignment) => setOpenOrderAssignmentId(assignment.id)}
         onDismiss={handleDismissBanner}
       />
+
+      {showPostJoinInstallBanner && !pwaInstall.isInstalled && currentTeamMate && !isOwner && (
+        <div
+          role="region"
+          aria-label="Install Big Bazaar App"
+          data-testid="post-join-pwa-banner"
+          className="bg-[#111827] text-white px-3 sm:px-6 py-2.5 border-b border-gray-800"
+        >
+          <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              {pwaInstall.isIOS ? (
+                <Share className="w-4 h-4 text-[#DC2626] shrink-0" />
+              ) : (
+                <Download className="w-4 h-4 text-[#DC2626] shrink-0" />
+              )}
+              <span>
+                {pwaInstall.isIOS
+                  ? 'Install Big Bazaar for fast shift Alerts: tap Share → Add to Home Screen.'
+                  : 'Install Big Bazaar on your device for instant Alerts (browsers block silent auto-downloads).'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {pwaInstall.isInstallable && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const installed = await pwaInstall.install();
+                    if (installed) setShowPostJoinInstallBanner(false);
+                  }}
+                  className="h-8 px-3 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white font-bold cursor-pointer"
+                >
+                  Install App
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Dismiss install banner"
+                onClick={() => setShowPostJoinInstallBanner(false)}
+                className="p-1 text-gray-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {isOwner && aliSecurityStatus === 'locked' && (
         <div
@@ -2839,6 +3114,8 @@ function MarketplaceApp() {
                       key={product.id}
                       product={product}
                       saleBreakdown={breakdownByProductId.get(product.id)}
+                      liked={likedProductSet.has(product.id)}
+                      onToggleLike={handleToggleLikeProduct}
                       onSelect={handleSelectProductCard}
                       onAddToCart={handleAddToCartCard}
                     />
@@ -2885,6 +3162,8 @@ function MarketplaceApp() {
                         key={product.id}
                         product={product}
                         saleBreakdown={breakdownByProductId.get(product.id)}
+                        liked={likedProductSet.has(product.id)}
+                        onToggleLike={handleToggleLikeProduct}
                         onSelect={handleSelectProductCard}
                         onAddToCart={handleAddToCartCard}
                       />
@@ -3033,6 +3312,8 @@ function MarketplaceApp() {
             sickReports={sickReports}
             staffShortageAiMode={staffShortageAiMode}
             ownerAiInstruction={ownerAiInstruction}
+            ownerVoiceProfile={ownerVoiceProfile}
+            onlineEmployeesCount={onlineEmployeesCount}
             callLogs={callLogs}
             cobraSafetyStatus={cobraSafetyStatus}
             cobraDeadlineAt={cobraDeadlineAt}
@@ -3040,6 +3321,8 @@ function MarketplaceApp() {
             activeCobraPhone={activeCobraPhone}
             activeCobraOrderId={activeCobraOrderId}
             phoneLookups={phoneLookups}
+            onSaveOwnerVoiceProfile={handleSaveOwnerVoiceProfile}
+            onClearOwnerVoiceProfile={handleClearOwnerVoiceProfile}
             onChangeActiveCobraPhone={setActiveCobraPhone}
             onTracePhone={handleTracePhone}
             onTriggerPendingAiReplyNow={handleTriggerPendingAiReplyNow}
@@ -3047,7 +3330,10 @@ function MarketplaceApp() {
             onUpdateOwnerAiInstruction={setOwnerAiInstruction}
             onDeployAiToAllPending={handleDeployAiToAllPending}
             onSendOrderQuestion={handleSendOrderQuestion}
-            onStartVoiceCall={(target) => setVoiceCallTarget(target)}
+            onStartVoiceCall={(target) => {
+              if (!isOwner) return;
+              setVoiceCallTarget(target);
+            }}
             onTriggerCobraWarningTest={handleTriggerCobraWarningTest}
             onSimulateCobraOutOfControl={handleSimulateCobraOutOfControl}
             onResetCobraSafety={handleResetCobraSafety}
@@ -3102,6 +3388,7 @@ function MarketplaceApp() {
             aliSessionToken={aliSessionToken}
             aliMetrics={aliMetrics}
             aliLogs={aliLogs}
+            aliConnectedStats={aliConnectedStats}
             onAliToggleMonitoring={() => setAliMonitoringEnabled((v) => !v)}
             onAliSoftRestart={runAliSoftRestart}
             onAliReportLagComplaint={handleAliReportLagComplaint}
@@ -3154,7 +3441,7 @@ function MarketplaceApp() {
         />
       )}
 
-      {openOrderAssignmentId && (
+      {openOrderAssignmentId && (isOwner || Boolean(currentTeamMate)) && (
         <Suspense fallback={null}>
           <FullOrderDetailsModal
             assignment={orderAssignments.find((a) => a.id === openOrderAssignmentId) || null}
@@ -3194,10 +3481,12 @@ function MarketplaceApp() {
         </Suspense>
       )}
 
-      {voiceCallTarget && (
+      {isOwner && voiceCallTarget && (
         <Suspense fallback={null}>
           <VoiceCallModal
             target={voiceCallTarget}
+            ownerEmail={OWNER_EMAIL}
+            ownerVoiceProfile={ownerVoiceProfile}
             onClose={() => setVoiceCallTarget(null)}
             onSaveCallLog={handleSaveCallLog}
           />

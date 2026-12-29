@@ -10,15 +10,22 @@ import {
   MessageSquareText,
   PhoneOutgoing,
   Play,
+  ShieldCheck,
   Square,
   X,
 } from 'lucide-react';
 import type { CallReviewStatus, OrderAssignment, VoiceCallLog } from '../types/team';
-import { isSpeechSupported, speakTextSafe, stopSpeechSafe } from '../utils/speech';
+import { isSpeechSupported } from '../utils/speech';
+import {
+  createVoiceSynthesisAdapter,
+  getVoiceProviderDisplayLabel,
+  type OwnerVoiceProfile,
+} from '../utils/voiceSynthesisAdapter';
 
 interface BabaRecordingsPanelProps {
   isOwner: boolean;
   ownerEmail: string;
+  ownerVoiceProfile?: OwnerVoiceProfile | null;
   callLogs: VoiceCallLog[];
   assignments: OrderAssignment[];
   onUpdateCallReview: (
@@ -37,6 +44,7 @@ function formatDuration(sec: number): string {
 export function BabaRecordingsPanel({
   isOwner,
   ownerEmail,
+  ownerVoiceProfile = null,
   callLogs,
   assignments,
   onUpdateCallReview,
@@ -47,12 +55,14 @@ export function BabaRecordingsPanel({
   const [filter, setFilter] = useState<'all' | CallReviewStatus>('all');
 
   const speechSupported = isSpeechSupported();
+  const voiceAdapter = useMemo(() => createVoiceSynthesisAdapter(), []);
+  const ownerVoiceLabel = getVoiceProviderDisplayLabel(ownerEmail);
 
   useEffect(() => {
     return () => {
-      stopSpeechSafe();
+      voiceAdapter.stop();
     };
-  }, []);
+  }, [voiceAdapter]);
 
   const { flaggedCount, reviewedCount, pendingCount, filteredLogs } = useMemo(() => {
     let flagged = 0;
@@ -97,7 +107,7 @@ export function BabaRecordingsPanel({
 
   function stopPlayback() {
     setPlayingId(null);
-    stopSpeechSafe();
+    voiceAdapter.stop();
   }
 
   function togglePlayback(log: VoiceCallLog) {
@@ -116,10 +126,12 @@ export function BabaRecordingsPanel({
       .join('. ');
 
     setPlayingId(log.id);
-    speakTextSafe(fullText, {
+    void voiceAdapter.speak({
+      text: fullText,
+      ownerEmail,
+      profile: ownerVoiceProfile,
+      enabled: true,
       lang: 'en-US',
-      rate: 1.0,
-      preferNatural: true,
       onEnd: () => setPlayingId(null),
       onError: () => setPlayingId(null),
     });
@@ -157,11 +169,15 @@ export function BabaRecordingsPanel({
                   OWNER ONLY
                 </span>
               </div>
-              <p className="text-xs text-gray-600 mt-0.5">
-                Every outgoing Baba AI customer call &amp; conversation auto-archives here. Open any entry in <strong>Full Screen View</strong> to inspect transcripts, replay audio recap, flag mistakes, or mark reviewed.
-              </p>
+                <p className="text-xs text-gray-600 mt-0.5">
+                  Every outgoing Baba AI customer call &amp; conversation auto-archives here. Open any entry in <strong>Full Screen View</strong> to inspect transcripts, replay audio recap, flag mistakes, or mark reviewed.
+                </p>
+                <p className="inline-flex items-center gap-1.5 mt-2 px-2.5 py-1 rounded-lg bg-red-50 border border-red-200 text-[11px] font-bold text-[#991B1B]">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>{ownerVoiceLabel}</span>
+                </p>
+              </div>
             </div>
-          </div>
 
           <div className="flex items-center gap-2 text-xs font-bold tabular-nums flex-wrap">
             <span className="px-2.5 py-1 rounded-lg bg-gray-100 text-gray-800">
@@ -246,6 +262,21 @@ export function BabaRecordingsPanel({
                       <span className="text-xs font-semibold text-[#DC2626] tabular-nums">
                         {log.customerPhone}
                       </span>
+                      {log.fallbackReason === 'no_employee_available' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold uppercase">
+                          No-Employee Fallback
+                        </span>
+                      )}
+                      {log.providerMode && (
+                        <span className="px-2 py-0.5 rounded bg-gray-100 border border-gray-200 text-gray-700 text-[10px] font-bold uppercase">
+                          {log.providerMode === 'twilio_sip_api' ? 'Twilio/SIP' : 'Browser Sim'}
+                        </span>
+                      )}
+                      {log.recordingDisclosed && (
+                        <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold uppercase">
+                          Disclosure Logged
+                        </span>
+                      )}
                       {st === 'flagged' && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#DC2626] text-white text-[10px] font-extrabold uppercase">
                           <Flag className="w-3 h-3" />
@@ -380,7 +411,7 @@ export function BabaRecordingsPanel({
                 Outgoing Call via Baba AI (بابا) → {activeFullScreenLog.customerPhone} ({activeFullScreenLog.customerName})
               </h2>
               <p className="text-xs text-red-100 tabular-nums">
-                Order {activeFullScreenLog.orderNumber} · {new Date(activeFullScreenLog.endedAt).toLocaleString()} · Duration {formatDuration(activeFullScreenLog.durationSec)}
+                Order {activeFullScreenLog.orderNumber} · {new Date(activeFullScreenLog.endedAt).toLocaleString()} · Duration {formatDuration(activeFullScreenLog.durationSec)} · {ownerVoiceLabel}
               </p>
             </div>
 

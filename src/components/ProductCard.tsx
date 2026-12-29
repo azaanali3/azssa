@@ -1,5 +1,5 @@
 import { memo, useState } from 'react';
-import { Package, ShoppingCart } from 'lucide-react';
+import { Heart, Package, ShoppingCart } from 'lucide-react';
 import { calcDiscountPercent, formatPKR } from '../data/catalog';
 import type { Product } from '../types/marketplace';
 import type { ProductSaleBreakdown } from '../utils/sales';
@@ -7,6 +7,8 @@ import type { ProductSaleBreakdown } from '../utils/sales';
 interface ProductCardProps {
   product: Product;
   saleBreakdown?: ProductSaleBreakdown;
+  liked?: boolean;
+  onToggleLike?: (productId: string) => void;
   onSelect: (product: Product) => void;
   onAddToCart: (product: Product) => void;
 }
@@ -14,6 +16,8 @@ interface ProductCardProps {
 export const ProductCard = memo(function ProductCard({
   product,
   saleBreakdown,
+  liked = false,
+  onToggleLike,
   onSelect,
   onAddToCart,
 }: ProductCardProps) {
@@ -38,7 +42,7 @@ export const ProductCard = memo(function ProductCard({
   const outOfStock = product.stock <= 0;
 
   return (
-    <article className="group bg-white rounded-xl border border-gray-200 overflow-hidden flex flex-col hover:border-[#DC2626]/50 hover:shadow-md transition-all duration-200">
+    <article className="relative group bg-white rounded-xl border border-gray-200 overflow-hidden flex flex-col hover:border-[#DC2626]/50 hover:shadow-md transition-all duration-200">
       <button
         type="button"
         onClick={() => onSelect(product)}
@@ -92,6 +96,26 @@ export const ProductCard = memo(function ProductCard({
           </div>
         )}
       </button>
+
+      {onToggleLike && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleLike(product.id);
+          }}
+          aria-pressed={liked}
+          aria-label={liked ? `Unlike ${product.title}` : `Like ${product.title}`}
+          data-testid={`like-product-${product.id}`}
+          className={`absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center shadow-xs border transition-colors cursor-pointer z-[2] ${
+            liked
+              ? 'bg-[#DC2626] border-[#DC2626] text-white'
+              : 'bg-white/90 border-gray-200 text-gray-500 hover:text-[#DC2626]'
+          }`}
+        >
+          <Heart className={`w-3.5 h-3.5 ${liked ? 'fill-current' : ''}`} />
+        </button>
+      )}
 
       <div className="flex-1 flex flex-col p-3">
         <button

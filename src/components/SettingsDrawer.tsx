@@ -40,6 +40,7 @@ import {
   type TeamMember,
   type VoiceCallLog,
 } from '../types/team';
+import type { OwnerVoiceProfile } from '../utils/voiceSynthesisAdapter';
 import type {
   AliEventCategory,
   AliHealthMetrics,
@@ -126,6 +127,8 @@ interface SettingsDrawerProps {
   sickReports: SickReport[];
   staffShortageAiMode: boolean;
   ownerAiInstruction: string;
+  ownerVoiceProfile: OwnerVoiceProfile | null;
+  onlineEmployeesCount: number;
   callLogs: VoiceCallLog[];
   cobraSafetyStatus: CobraSafetyStatus;
   cobraDeadlineAt: number | null;
@@ -133,6 +136,8 @@ interface SettingsDrawerProps {
   activeCobraPhone: string;
   activeCobraOrderId: string | null;
   phoneLookups: PhoneLookupResult[];
+  onSaveOwnerVoiceProfile: (profile: OwnerVoiceProfile) => void;
+  onClearOwnerVoiceProfile: () => void;
   onChangeActiveCobraPhone: (phone: string) => void;
   onTracePhone: (phone: string, preferredOrderId?: string | null) => PhoneLookupResult;
   onTriggerPendingAiReplyNow: (assignmentId: string) => void;
@@ -189,6 +194,16 @@ interface SettingsDrawerProps {
   aliSessionToken: string;
   aliMetrics: AliHealthMetrics;
   aliLogs: AliLogEntry[];
+  aliConnectedStats?: {
+    productsCount: number;
+    activeOrdersCount: number;
+    activeTeamCount: number;
+    activeSalesCount: number;
+    likedProductsCount: number;
+    reviewsCount: number;
+    cartItemsCount: number;
+    totalOrdersCount: number;
+  };
   onAliToggleMonitoring: () => void;
   onAliSoftRestart: (reason: string, category?: AliEventCategory) => void;
   onAliReportLagComplaint: () => void;
@@ -249,6 +264,8 @@ export function SettingsDrawer({
   sickReports,
   staffShortageAiMode,
   ownerAiInstruction,
+  ownerVoiceProfile,
+  onlineEmployeesCount,
   callLogs,
   cobraSafetyStatus,
   cobraDeadlineAt,
@@ -256,6 +273,8 @@ export function SettingsDrawer({
   activeCobraPhone,
   activeCobraOrderId,
   phoneLookups,
+  onSaveOwnerVoiceProfile,
+  onClearOwnerVoiceProfile,
   onChangeActiveCobraPhone,
   onTracePhone,
   onTriggerPendingAiReplyNow,
@@ -311,6 +330,7 @@ export function SettingsDrawer({
   aliSessionToken,
   aliMetrics,
   aliLogs,
+  aliConnectedStats,
   onAliToggleMonitoring,
   onAliSoftRestart,
   onAliReportLagComplaint,
@@ -614,6 +634,8 @@ export function SettingsDrawer({
             <CobraMillionDollarPanel
               isOwner={isOwner}
               ownerEmail={ownerEmail}
+              ownerVoiceProfile={ownerVoiceProfile}
+              onlineEmployeesCount={onlineEmployeesCount}
               enabled={staffShortageAiMode}
               safetyStatus={cobraSafetyStatus}
               deadlineAt={cobraDeadlineAt}
@@ -624,6 +646,8 @@ export function SettingsDrawer({
               activePhone={activeCobraPhone}
               activeOrderId={activeCobraOrderId}
               phoneLookups={phoneLookups}
+              onSaveOwnerVoiceProfile={onSaveOwnerVoiceProfile}
+              onClearOwnerVoiceProfile={onClearOwnerVoiceProfile}
               onChangeActivePhone={onChangeActiveCobraPhone}
               onTracePhone={onTracePhone}
               onTriggerPendingAiReplyNow={onTriggerPendingAiReplyNow}
@@ -642,6 +666,7 @@ export function SettingsDrawer({
             <BabaRecordingsPanel
               isOwner={isOwner}
               ownerEmail={ownerEmail}
+              ownerVoiceProfile={ownerVoiceProfile}
               callLogs={callLogs}
               assignments={orderAssignments}
               onUpdateCallReview={onUpdateCallReview}
@@ -666,12 +691,14 @@ export function SettingsDrawer({
               onSimulateRequestBurst={onAliSimulateRequestBurst}
               onRotateTokenAndUnlock={onAliRotateTokenAndUnlock}
               onClearLogs={onAliClearLogs}
-              connectedStats={{
-                productsCount: products.length,
-                activeOrdersCount: orderAssignments.filter((a) => a.status === 'active').length,
-                activeTeamCount: teamMembers.filter((m) => m.active).length,
-                activeSalesCount: saleSlots.filter((s) => s.active && s.percent > 0).length,
-              }}
+              connectedStats={
+                aliConnectedStats || {
+                  productsCount: products.length,
+                  activeOrdersCount: orderAssignments.filter((a) => a.status === 'active').length,
+                  activeTeamCount: teamMembers.filter((m) => m.active).length,
+                  activeSalesCount: saleSlots.filter((s) => s.active && s.percent > 0).length,
+                }
+              }
             />
           )}
 
@@ -692,7 +719,7 @@ export function SettingsDrawer({
               orderAssignments={orderAssignments}
               callLogs={callLogs}
               onSendOrderQuestion={onSendOrderQuestion}
-              onStartVoiceCall={onStartVoiceCall}
+              onStartVoiceCall={isOwner ? onStartVoiceCall : undefined}
               savedShipping={savedShipping}
               onSaveShipping={onSaveShipping}
               onAdvanceOrderStatus={onAdvanceOrderStatus}

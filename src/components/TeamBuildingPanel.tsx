@@ -513,7 +513,7 @@ export function TeamBuildingPanel({
         onNotify?.(result.error, 'info');
       } else {
         onNotify?.(
-          `Gmail invite compose ready for ${payload.toEmail} (OK / No thanks).`,
+          `Gmail invite compose ready for ${payload.toEmail} (Yes / No).`,
           'info'
         );
       }
@@ -632,7 +632,7 @@ export function TeamBuildingPanel({
                   staffShortageAiMode ? 'text-red-100' : 'text-gray-600'
                 }`}
               >
-                When enabled, <strong>Baba AI (بابا)</strong> automatically covers unassigned orders, sick teammates, warm Urdu/English customer replies, and outgoing customer confirmation voice calls inside the <strong>5-minute (05:00) SLA</strong>.
+                When enabled (or when no Employee is online), <strong>Baba AI (بابا)</strong> automatically handles unassigned orders with <strong>Owner-voiced outgoing customer fallback calls</strong> and a <strong>10-minute paced reply queue</strong>.
               </p>
             </div>
 
@@ -818,7 +818,7 @@ export function TeamBuildingPanel({
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[11px] text-gray-500">
-              Only email is required — no phone number or verification code needed. Recipient receives <strong>OK</strong> / <strong>No thanks</strong> in Gmail.
+              Only email is required — no phone number or verification code needed. Recipient receives <strong>Yes</strong> / <strong>No</strong> in Gmail to join as <strong>EMPLOYEE</strong>.
             </p>
             <button
               type="button"
@@ -893,12 +893,12 @@ export function TeamBuildingPanel({
                       : 'Direct Team Building Invite Link'}
                   </span>
                   <code className="text-[11px] text-[#DC2626] font-mono bg-white/80 px-1.5 py-0.5 rounded border border-red-200">
-                    ?invite=TOKEN&amp;email=...#team
+                    ?invite=TOKEN&amp;email=...&amp;role=EMPLOYEE#team
                   </code>
                 </span>
                 {lastInvitedInfo && (
                   <span className="text-[11px] text-red-800 block mt-0.5">
-                    Includes clickable <strong>OK</strong> (activates <strong>EMPLOYEE</strong> instantly) &amp; <strong>No thanks</strong> (keeps <strong>PEOPLE PERSON</strong>) options.
+                    Includes clickable <strong>Yes</strong> (activates <strong>EMPLOYEE</strong> + install prompt) &amp; <strong>No</strong> (keeps <strong>PEOPLE PERSON</strong>) options.
                   </span>
                 )}
                 <span
@@ -996,7 +996,7 @@ export function TeamBuildingPanel({
               </div>
             </div>
             <p className="text-[11px] text-gray-600 leading-snug">
-              <strong>Note:</strong> Configure <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">VITE_INVITE_EMAIL_ENDPOINT</code> / <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">VITE_TEAM_INVITE_API_BASE</code> for automated email &amp; cross-device <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">POST /api/team-invite/accept</code> sync. Local fallback works immediately for testing.
+              <strong>Note:</strong> Browsers block silent auto-downloads and require backend email delivery (<code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">VITE_INVITE_EMAIL_ENDPOINT</code>) for real cross-inbox mail. Set <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">VITE_ORDERS_ALERTS_API_BASE</code> and <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">VITE_TEAM_INVITE_API_BASE</code> for cross-device sync (local fallback works instantly).
             </p>
           </div>
         </form>
