@@ -29,6 +29,7 @@ import { applyImageFallback, formatPKR } from '../data/catalog';
 import {
   MAX_STRIKES,
   buildDirectTeamInviteUrl,
+  buildTeamInviteActionUrl,
   createInviteToken,
   formatDutyWindow,
   formatSlaCountdown,
@@ -44,7 +45,7 @@ import type { VoiceCallTarget } from './VoiceCallModal';
 import {
   buildGmailComposeUrl,
   buildMailtoUrl,
-  sendInviteEmail,
+  sendTeamInviteEmail,
   type TeamInviteEmailPayload,
 } from '../utils/teamInviteEmail';
 
@@ -131,12 +132,12 @@ export function TeamBuildingPanel({
   onReassignOrder,
   onNotify,
 }: TeamBuildingPanelProps) {
-  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [roleLabel, setRoleLabel] = useState('Order Handler');
   const [dutyStart, setDutyStart] = useState('09:00');
   const [dutyEnd, setDutyEnd] = useState('17:00');
-  const [allDay, setAllDay] = useState(false);
+  const [allDay, setAllDay] = useState(true);
+  const [showOptionalShift, setShowOptionalShift] = useState(false);
   const [error, setError] = useState('');
   const [lastInviteLink, setLastInviteLink] = useState('');
   const [lastInvitedInfo, setLastInvitedInfo] = useState<{
@@ -146,6 +147,8 @@ export function TeamBuildingPanel({
     dutyText: string;
     inviteToken: string;
     url: string;
+    acceptUrl: string;
+    declineUrl: string;
     gmailUrl: string;
     mailtoUrl: string;
   } | null>(null);
@@ -392,33 +395,41 @@ export function TeamBuildingPanel({
     );
   }
 
+  function deriveNameFromEmail(cleanEmail: string): string {
+    const localPart = cleanEmail.split('@')[0] || 'Teammate';
+    const cleaned = localPart.replace(/[._-]+/g, ' ').trim();
+    if (!cleaned) return 'Teammate';
+    return cleaned
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
+  }
+
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const cleanName = name.trim();
     const cleanEmail = email.trim().toLowerCase();
-    if (cleanName.length < 2) {
-      setError('Enter a teammate name (e.g., Azan, Ali, or Abbas).');
-      return;
-    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setError('Enter a valid email address for this teammate.');
+      setError('Enter a valid teammate email address.');
       return;
     }
     if (cleanEmail === ownerEmail.trim().toLowerCase()) {
-      setError('Owner email already has full authority. Add a teammate email instead.');
+      setError('Owner email already has full authority. Enter a teammate email instead.');
       return;
     }
-    if (teamMembers.some((m) => m.email.toLowerCase() === cleanEmail)) {
-      setError('This teammate email is already in your roster.');
+    const existing = teamMembers.find((m) => m.email.toLowerCase() === cleanEmail);
+    if (existing && existing.inviteStatus !== 'declined') {
+      setError('This email is already in your team roster.');
       return;
     }
 
+    const derivedName = existing?.name || deriveNameFromEmail(cleanEmail);
     const inviteToken = createInviteToken(cleanEmail);
     const cleanRole = roleLabel.trim() || 'Order Handler';
     const dutyText = allDay ? '24 Hours (All Day)' : `${dutyStart} – ${dutyEnd}`;
 
     onAddMember({
-      name: cleanName,
+      name: derivedName,
       email: cleanEmail,
       roleLabel: cleanRole,
       dutyStart,
@@ -429,36 +440,49 @@ export function TeamBuildingPanel({
       inviteToken,
       inviteStatus: 'pending',
     });
+
     const inviteUrl = buildDirectTeamInviteUrl({ email: cleanEmail, inviteToken });
+    const acceptUrl = buildTeamInviteActionUrl({ email: cleanEmail, inviteToken }, 'accept');
+    const declineUrl = buildTeamInviteActionUrl({ email: cleanEmail, inviteToken }, 'decline');
     const emailPayload: TeamInviteEmailPayload = {
       toEmail: cleanEmail,
-      toName: cleanName,
+      toName: derivedName,
       ownerEmail,
       roleLabel: cleanRole,
       dutyWindow: dutyText,
       inviteToken,
       inviteUrl,
+      acceptUrl,
+      declineUrl,
     };
     const gmailUrl = buildGmailComposeUrl(emailPayload);
     const mailtoUrl = buildMailtoUrl(emailPayload);
     setLastInviteLink(inviteUrl);
     setLastInvitedInfo({
-      name: cleanName,
+      name: derivedName,
       email: cleanEmail,
       roleLabel: cleanRole,
       dutyText,
       inviteToken,
       url: inviteUrl,
+      acceptUrl,
+      declineUrl,
       gmailUrl,
       mailtoUrl,
     });
-    setName('');
     setEmail('');
     setError('');
+    // Trigger email adapter hook right away (Gmail compose fallback stays ready)
+    void sendTeamInviteEmail(emailPayload).then((result) => {
+      if (result.mode === 'provider' && result.ok) {
+        onNotify?.(`Invite email sent automatically to ${cleanEmail}!`, 'success');
+      }
+    });
   }
 
   function buildMemberEmailPayload(member: TeamMember): TeamInviteEmailPayload {
     const token = member.inviteToken || '';
+    const ref = { email: member.email, inviteToken: token || undefined };
     return {
       toEmail: member.email,
       toName: member.name,
@@ -466,10 +490,9 @@ export function TeamBuildingPanel({
       roleLabel: member.roleLabel,
       dutyWindow: formatDutyWindow(member),
       inviteToken: token || 'roster-direct',
-      inviteUrl: buildDirectTeamInviteUrl({
-        email: member.email,
-        inviteToken: token || undefined,
-      }),
+      inviteUrl: buildDirectTeamInviteUrl(ref),
+      acceptUrl: buildTeamInviteActionUrl(ref, 'accept'),
+      declineUrl: buildTeamInviteActionUrl(ref, 'decline'),
     };
   }
 
@@ -480,7 +503,7 @@ export function TeamBuildingPanel({
   ) {
     setSendingEmailKey(key);
     try {
-      const result = await sendInviteEmail(payload);
+      const result = await sendTeamInviteEmail(payload);
       if (memberId) {
         onMarkInviteSent?.(memberId);
       }
@@ -490,7 +513,7 @@ export function TeamBuildingPanel({
         onNotify?.(result.error, 'info');
       } else {
         onNotify?.(
-          `Gmail invite compose ready for ${payload.toEmail}.`,
+          `Gmail invite compose ready for ${payload.toEmail} (OK / No thanks).`,
           'info'
         );
       }
@@ -761,117 +784,112 @@ export function TeamBuildingPanel({
           </div>
         </div>
 
-        {/* Add Teammate Form */}
-        <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-          <div className="sm:col-span-3 space-y-1">
-            <label htmlFor="tm-name" className="text-xs font-semibold text-gray-700 block">
-              Teammate Name
-            </label>
-            <input
-              id="tm-name"
-              data-testid="team-name-input"
-              type="text"
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                if (error) setError('');
-              }}
-              placeholder="e.g., Azan"
-              className="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs sm:text-sm focus:border-[#DC2626] focus:outline-none"
-            />
-          </div>
+        {/* Email-Only Team Invite Form (NO phone field, NO code entry required) */}
+        <form onSubmit={handleSubmit} className="space-y-3">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2.5">
+            <div className="flex-1 space-y-1">
+              <label htmlFor="tm-email" className="text-xs font-semibold text-gray-700 block">
+                Teammate Email (Email Only)
+              </label>
+              <input
+                id="tm-email"
+                data-testid="team-email-input"
+                type="email"
+                required
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (error) setError('');
+                }}
+                placeholder="teammate@gmail.com"
+                className="w-full h-10 px-3.5 rounded-lg border border-gray-300 text-sm focus:border-[#DC2626] focus:outline-none"
+              />
+            </div>
 
-          <div className="sm:col-span-4 space-y-1">
-            <label htmlFor="tm-email" className="text-xs font-semibold text-gray-700 block">
-              Email Address
-            </label>
-            <input
-              id="tm-email"
-              data-testid="team-email-input"
-              type="email"
-              value={email}
-              onChange={(e) => {
-                setEmail(e.target.value);
-                if (error) setError('');
-              }}
-              placeholder="azan@bigbazaar.pk"
-              className="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs sm:text-sm focus:border-[#DC2626] focus:outline-none"
-            />
-          </div>
-
-          <div className="sm:col-span-3 space-y-1">
-            <label htmlFor="tm-role" className="text-xs font-semibold text-gray-700 block">
-              Role / Duty
-            </label>
-            <select
-              id="tm-role"
-              value={roleLabel}
-              onChange={(e) => setRoleLabel(e.target.value)}
-              className="w-full h-9 px-2.5 rounded-lg border border-gray-300 bg-white text-xs sm:text-sm focus:border-[#DC2626] focus:outline-none"
-            >
-              {ROLE_PRESETS.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="sm:col-span-2">
             <button
               type="submit"
               data-testid="team-invite-button"
-              className="w-full h-9 px-3 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="h-10 px-6 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer shadow-xs"
             >
-              <UserPlus className="w-3.5 h-3.5" />
+              <UserPlus className="w-4 h-4" />
               <span>Invite</span>
             </button>
           </div>
 
-          <div className="sm:col-span-12 flex flex-wrap items-center gap-3 pt-1">
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={allDay}
-                onChange={(e) => setAllDay(e.target.checked)}
-                className="w-4 h-4 accent-[#DC2626]"
-              />
-              <span>24-Hour Duty Shift (Always On Duty)</span>
-            </label>
-
-            {!allDay && (
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-gray-500 font-medium">Duty Hours:</span>
-                <input
-                  type="time"
-                  aria-label="Duty start time"
-                  value={dutyStart}
-                  onChange={(e) => setDutyStart(e.target.value)}
-                  className="h-8 px-2 rounded-md border border-gray-300 bg-white text-xs font-semibold tabular-nums"
-                />
-                <span className="text-gray-400">to</span>
-                <input
-                  type="time"
-                  aria-label="Duty end time"
-                  value={dutyEnd}
-                  onChange={(e) => setDutyEnd(e.target.value)}
-                  className="h-8 px-2 rounded-md border border-gray-300 bg-white text-xs font-semibold tabular-nums"
-                />
-              </div>
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] text-gray-500">
+              Only email is required — no phone number or verification code needed. Recipient receives <strong>OK</strong> / <strong>No thanks</strong> in Gmail.
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowOptionalShift((v) => !v)}
+              className="text-[11px] font-bold text-[#DC2626] hover:underline cursor-pointer"
+            >
+              {showOptionalShift ? 'Hide role & shift' : 'Optional: Role & shift'}
+            </button>
           </div>
 
-          {error && (
-            <p className="sm:col-span-12 text-xs font-semibold text-[#DC2626]">{error}</p>
+          {showOptionalShift && (
+            <div className="rounded-xl bg-[#FAFAFA] border border-gray-200 p-3 flex flex-wrap items-center gap-3 text-xs">
+              <div className="flex items-center gap-2">
+                <label htmlFor="tm-role" className="font-semibold text-gray-700">
+                  Role:
+                </label>
+                <select
+                  id="tm-role"
+                  value={roleLabel}
+                  onChange={(e) => setRoleLabel(e.target.value)}
+                  className="h-8 px-2.5 rounded-md border border-gray-300 bg-white text-xs font-semibold focus:border-[#DC2626] focus:outline-none"
+                >
+                  {ROLE_PRESETS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <label className="inline-flex items-center gap-1.5 font-semibold text-gray-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allDay}
+                  onChange={(e) => setAllDay(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-[#DC2626]"
+                />
+                <span>24-Hour Shift</span>
+              </label>
+              {!allDay && (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="time"
+                    aria-label="Duty start time"
+                    value={dutyStart}
+                    onChange={(e) => setDutyStart(e.target.value)}
+                    className="h-8 px-2 rounded-md border border-gray-300 bg-white text-xs font-semibold tabular-nums"
+                  />
+                  <span className="text-gray-400">to</span>
+                  <input
+                    type="time"
+                    aria-label="Duty end time"
+                    value={dutyEnd}
+                    onChange={(e) => setDutyEnd(e.target.value)}
+                    className="h-8 px-2 rounded-md border border-gray-300 bg-white text-xs font-semibold tabular-nums"
+                  />
+                </div>
+              )}
+            </div>
           )}
 
-          <div className="sm:col-span-12 rounded-xl bg-red-50/70 border border-red-200 px-3.5 py-3 space-y-2.5 text-xs">
+          {error && (
+            <p className="text-xs font-semibold text-[#DC2626]">{error}</p>
+          )}
+
+          <div className="rounded-xl bg-red-50/70 border border-red-200 px-3.5 py-3 space-y-2.5 text-xs">
             <div className="flex flex-wrap items-start justify-between gap-2.5">
               <div className="min-w-0 flex-1">
                 <span className="font-bold text-red-900 flex items-center gap-1.5 flex-wrap">
                   <span>
                     {lastInvitedInfo
-                      ? `Instant Gmail Invite Ready — ${lastInvitedInfo.name} (${lastInvitedInfo.roleLabel})`
+                      ? `Gmail Invite Ready — ${lastInvitedInfo.email}`
                       : 'Direct Team Building Invite Link'}
                   </span>
                   <code className="text-[11px] text-[#DC2626] font-mono bg-white/80 px-1.5 py-0.5 rounded border border-red-200">
@@ -880,7 +898,7 @@ export function TeamBuildingPanel({
                 </span>
                 {lastInvitedInfo && (
                   <span className="text-[11px] text-red-800 block mt-0.5">
-                    {lastInvitedInfo.email} · Duty: {lastInvitedInfo.dutyText} — clicking the link activates <strong>EMPLOYEE</strong> Alerts immediately and marks them <strong>Joined</strong>.
+                    Includes clickable <strong>OK</strong> (activates <strong>EMPLOYEE</strong> instantly) &amp; <strong>No thanks</strong> (keeps <strong>PEOPLE PERSON</strong>) options.
                   </span>
                 )}
                 <span
@@ -911,6 +929,8 @@ export function TeamBuildingPanel({
                             dutyWindow: lastInvitedInfo.dutyText,
                             inviteToken: lastInvitedInfo.inviteToken,
                             inviteUrl: lastInvitedInfo.url,
+                            acceptUrl: lastInvitedInfo.acceptUrl,
+                            declineUrl: lastInvitedInfo.declineUrl,
                           },
                           matchedMember?.id,
                           'primary'
@@ -922,7 +942,7 @@ export function TeamBuildingPanel({
                       <span>
                         {sendingEmailKey === 'primary'
                           ? 'Preparing...'
-                          : 'Send Invite via Gmail'}
+                          : 'Send via Gmail'}
                       </span>
                     </a>
                     <a
@@ -976,7 +996,7 @@ export function TeamBuildingPanel({
               </div>
             </div>
             <p className="text-[11px] text-gray-600 leading-snug">
-              <strong>Note:</strong> Gmail Compose opens pre-filled with subject <em>&ldquo;You are invited to join Big Bazaar Team&rdquo;</em> and the clickable invite link. External platforms like Google AI Studio cannot be force-redirected due to browser security. Plug an EmailJS, Supabase, or Firebase endpoint into <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">VITE_INVITE_EMAIL_ENDPOINT</code> for background sending.
+              <strong>Note:</strong> Configure <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">VITE_INVITE_EMAIL_ENDPOINT</code> / <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">VITE_TEAM_INVITE_API_BASE</code> for automated email &amp; cross-device <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">POST /api/team-invite/accept</code> sync. Local fallback works immediately for testing.
             </p>
           </div>
         </form>
@@ -1013,6 +1033,7 @@ export function TeamBuildingPanel({
               const memberEmailPayload = buildMemberEmailPayload(m);
               const memberGmailUrl = buildGmailComposeUrl(memberEmailPayload);
               const isJoined = m.inviteStatus === 'joined';
+              const isDeclined = m.inviteStatus === 'declined';
               return (
                 <div
                   key={m.id}
@@ -1030,6 +1051,8 @@ export function TeamBuildingPanel({
                         className={`inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded ${
                           isJoined
                             ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                            : isDeclined
+                            ? 'bg-gray-200 text-gray-700 border border-gray-300'
                             : m.inviteSentAt
                             ? 'bg-red-50 text-[#DC2626] border border-red-200'
                             : 'bg-amber-50 text-amber-900 border border-amber-200'
@@ -1039,6 +1062,11 @@ export function TeamBuildingPanel({
                           <>
                             <CheckCircle2 className="w-2.5 h-2.5" />
                             Joined
+                          </>
+                        ) : isDeclined ? (
+                          <>
+                            <X className="w-2.5 h-2.5" />
+                            Declined
                           </>
                         ) : m.inviteSentAt ? (
                           <>

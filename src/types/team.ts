@@ -17,9 +17,10 @@ export interface TeamMember {
   strikes?: number;
   steppedAway?: boolean;
   inviteToken?: string;
-  inviteStatus?: 'pending' | 'joined';
+  inviteStatus?: 'pending' | 'joined' | 'declined';
   inviteSentAt?: string;
   joinedAt?: string;
+  declinedAt?: string;
   addedAt: string;
 }
 
@@ -32,10 +33,11 @@ export interface TeamInviteRecord {
   roleLabel: string;
   dutyWindow: string;
   inviteUrl: string;
-  status: 'pending' | 'joined';
+  status: 'pending' | 'joined' | 'declined';
   createdAt: string;
   sentAt?: string;
   joinedAt?: string;
+  declinedAt?: string;
 }
 
 export const MAX_STRIKES = 3;
@@ -404,15 +406,31 @@ export function buildDirectTeamInviteUrl(
   return qs ? `${base}?${qs}#team` : `${base}#team`;
 }
 
+export function buildTeamInviteActionUrl(
+  member: { email: string; inviteToken?: string },
+  action: 'accept' | 'decline'
+): string {
+  const base =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname}`
+      : '';
+  const params = new URLSearchParams();
+  if (member.inviteToken) params.set('invite', member.inviteToken);
+  params.set('email', member.email.trim().toLowerCase());
+  params.set('action', action);
+  return `${base}?${params.toString()}#team`;
+}
+
 export interface ParsedTeamRoute {
   isTeamRoute: boolean;
   email: string | null;
   inviteToken: string | null;
+  action: 'accept' | 'decline' | null;
 }
 
 /**
- * Synchronously parses `#team?email=...&invite=...` (and legacy
- * `#team?invite=email@...` or `?team=1&email=...`) from the current URL.
+ * Synchronously parses `?invite=TOKEN&email=...&action=accept|decline#team`
+ * (and legacy `#team?email=...&invite=...`) from the current URL.
  */
 export function parseTeamRouteFromLocation(
   loc: Pick<Location, 'hash' | 'search'> | undefined = typeof window !== 'undefined'
@@ -420,7 +438,7 @@ export function parseTeamRouteFromLocation(
     : undefined
 ): ParsedTeamRoute {
   if (!loc) {
-    return { isTeamRoute: false, email: null, inviteToken: null };
+    return { isTeamRoute: false, email: null, inviteToken: null, action: null };
   }
   const rawHash = loc.hash || '';
   const hashLower = rawHash.toLowerCase();
@@ -435,11 +453,18 @@ export function parseTeamRouteFromLocation(
 
   const isTeamRoute = isHashTeam || isSearchTeam;
   if (!isTeamRoute) {
-    return { isTeamRoute: false, email: null, inviteToken: null };
+    return { isTeamRoute: false, email: null, inviteToken: null, action: null };
   }
 
   const rawEmail = (hashParams.get('email') || searchParams.get('email') || '').trim().toLowerCase();
   const rawInvite = (hashParams.get('invite') || searchParams.get('invite') || '').trim();
+  const rawAction = (hashParams.get('action') || searchParams.get('action') || '').trim().toLowerCase();
+  const action: 'accept' | 'decline' | null =
+    rawAction === 'accept' || rawAction === 'ok'
+      ? 'accept'
+      : rawAction === 'decline' || rawAction === 'no'
+      ? 'decline'
+      : null;
 
   // Support legacy links where `invite` carried the teammate's email directly
   if (!rawEmail && rawInvite.includes('@')) {
@@ -447,6 +472,7 @@ export function parseTeamRouteFromLocation(
       isTeamRoute: true,
       email: rawInvite.toLowerCase(),
       inviteToken: null,
+      action,
     };
   }
 
@@ -454,25 +480,29 @@ export function parseTeamRouteFromLocation(
     isTeamRoute: true,
     email: rawEmail || null,
     inviteToken: rawInvite || null,
+    action,
   };
 }
 
 export interface SyncTeamEntryResolution {
   effectiveEmail: string | null;
   matchedTeammate: TeamMember | null;
+  pendingDecisionInvite: TeamMember | null;
   isTeamRoute: boolean;
   isKickedAttempt: boolean;
   shouldAutoOpenEmployeeAlerts: boolean;
   shouldAutoOpenOwnerTeam: boolean;
   resolvedFromInviteLink: boolean;
   shouldMarkJoined: boolean;
+  shouldMarkDeclined: boolean;
+  declinedMemberId: string | null;
   matchedInviteToken: string | null;
 }
 
 /**
  * Pure synchronous resolver executed BEFORE the first React render so matched
- * teammates land directly in the EMPLOYEE view (Alerts / assigned duty view)
- * on frame 1 with zero splash screen, timer, or transition delay.
+ * teammates land directly in the EMPLOYEE view (or instant OK / No thanks
+ * confirmation modal) on frame 1 with zero splash screen or delay.
  *
  * Security invariant: URL query/hash parameters can NEVER grant OWNER access;
  * only a real stored Owner email matches `ownerEmail`.
@@ -498,9 +528,18 @@ export function resolveSynchronousTeamEntry(params: {
   const kickedSet = new Set(kickedEmails.map((e) => e.trim().toLowerCase()));
   const route = parseTeamRouteFromLocation(location);
 
+  const empty = {
+    pendingDecisionInvite: null as TeamMember | null,
+    shouldMarkJoined: false,
+    shouldMarkDeclined: false,
+    declinedMemberId: null as string | null,
+    matchedInviteToken: null as string | null,
+  };
+
   // 1. Preserve verified Owner session — never downgrade or escalate via URL
   if (storedNorm === ownerNorm) {
     return {
+      ...empty,
       effectiveEmail: storedEmail,
       matchedTeammate: null,
       isTeamRoute: route.isTeamRoute,
@@ -508,16 +547,14 @@ export function resolveSynchronousTeamEntry(params: {
       shouldAutoOpenEmployeeAlerts: false,
       shouldAutoOpenOwnerTeam: route.isTeamRoute,
       resolvedFromInviteLink: false,
-      shouldMarkJoined: false,
-      matchedInviteToken: null,
     };
   }
 
-  // 2. Direct Gmail invite link matching (?invite=TOKEN&email=EMAIL#team or legacy #team?email=...)
+  // 2. Direct Gmail invite link matching (?invite=TOKEN&email=EMAIL&action=accept|decline#team)
   if (route.isTeamRoute && (route.email || route.inviteToken)) {
-    // Reject any attempt to impersonate OWNER_EMAIL via invite URL
     if (route.email && route.email === ownerNorm) {
       return {
+        ...empty,
         effectiveEmail: storedEmail,
         matchedTeammate: null,
         isTeamRoute: true,
@@ -525,13 +562,12 @@ export function resolveSynchronousTeamEntry(params: {
         shouldAutoOpenEmployeeAlerts: false,
         shouldAutoOpenOwnerTeam: false,
         resolvedFromInviteLink: false,
-        shouldMarkJoined: false,
-        matchedInviteToken: null,
       };
     }
 
     if (route.email && kickedSet.has(route.email)) {
       return {
+        ...empty,
         effectiveEmail: null,
         matchedTeammate: null,
         isTeamRoute: true,
@@ -539,8 +575,6 @@ export function resolveSynchronousTeamEntry(params: {
         shouldAutoOpenEmployeeAlerts: false,
         shouldAutoOpenOwnerTeam: false,
         resolvedFromInviteLink: false,
-        shouldMarkJoined: false,
-        matchedInviteToken: null,
       };
     }
 
@@ -569,25 +603,67 @@ export function resolveSynchronousTeamEntry(params: {
     });
 
     if (matchedByInvite) {
+      const matchedToken = route.inviteToken || matchedByInvite.inviteToken || null;
+
+      // Explicit "No thanks" link from Gmail -> decline & keep PEOPLE PERSON
+      if (route.action === 'decline') {
+        const isCurrentEmployee =
+          storedNorm === matchedByInvite.email.trim().toLowerCase();
+        return {
+          ...empty,
+          effectiveEmail: isCurrentEmployee ? null : storedEmail,
+          matchedTeammate: null,
+          isTeamRoute: true,
+          isKickedAttempt: false,
+          shouldAutoOpenEmployeeAlerts: false,
+          shouldAutoOpenOwnerTeam: false,
+          resolvedFromInviteLink: true,
+          shouldMarkDeclined: true,
+          declinedMemberId: matchedByInvite.id,
+          matchedInviteToken: matchedToken,
+        };
+      }
+
+      // Explicit "OK" link from Gmail OR already accepted -> activate EMPLOYEE instantly
+      if (route.action === 'accept' || matchedByInvite.inviteStatus === 'joined') {
+        return {
+          ...empty,
+          effectiveEmail: matchedByInvite.email,
+          matchedTeammate: matchedByInvite,
+          isTeamRoute: true,
+          isKickedAttempt: false,
+          shouldAutoOpenEmployeeAlerts: true,
+          shouldAutoOpenOwnerTeam: false,
+          resolvedFromInviteLink: true,
+          shouldMarkJoined: matchedByInvite.inviteStatus !== 'joined',
+          matchedInviteToken: matchedToken,
+        };
+      }
+
+      // No explicit action yet -> show instant zero-delay OK / No thanks modal
       return {
-        effectiveEmail: matchedByInvite.email,
-        matchedTeammate: matchedByInvite,
+        ...empty,
+        effectiveEmail: storedEmail,
+        matchedTeammate: null,
+        pendingDecisionInvite: matchedByInvite,
         isTeamRoute: true,
         isKickedAttempt: false,
-        shouldAutoOpenEmployeeAlerts: true,
+        shouldAutoOpenEmployeeAlerts: false,
         shouldAutoOpenOwnerTeam: false,
         resolvedFromInviteLink: true,
-        shouldMarkJoined: matchedByInvite.inviteStatus !== 'joined',
-        matchedInviteToken: route.inviteToken || matchedByInvite.inviteToken || null,
+        matchedInviteToken: matchedToken,
       };
     }
   }
 
-  // 3. Previously signed-in roster teammate -> land straight in EMPLOYEE view on frame 1
+  // 3. Previously signed-in accepted roster teammate -> land straight in EMPLOYEE view
   if (storedNorm && !kickedSet.has(storedNorm)) {
-    const matchedStored = teamMembers.find((m) => m.email.trim().toLowerCase() === storedNorm);
+    const matchedStored = teamMembers.find(
+      (m) => m.email.trim().toLowerCase() === storedNorm && m.inviteStatus !== 'declined'
+    );
     if (matchedStored) {
       return {
+        ...empty,
         effectiveEmail: matchedStored.email,
         matchedTeammate: matchedStored,
         isTeamRoute: route.isTeamRoute,
@@ -595,7 +671,6 @@ export function resolveSynchronousTeamEntry(params: {
         shouldAutoOpenEmployeeAlerts: true,
         shouldAutoOpenOwnerTeam: false,
         resolvedFromInviteLink: false,
-        shouldMarkJoined: false,
         matchedInviteToken: matchedStored.inviteToken || null,
       };
     }
@@ -604,6 +679,7 @@ export function resolveSynchronousTeamEntry(params: {
   // 4. Kicked stored email loses access immediately
   if (storedNorm && kickedSet.has(storedNorm)) {
     return {
+      ...empty,
       effectiveEmail: null,
       matchedTeammate: null,
       isTeamRoute: route.isTeamRoute,
@@ -611,13 +687,12 @@ export function resolveSynchronousTeamEntry(params: {
       shouldAutoOpenEmployeeAlerts: false,
       shouldAutoOpenOwnerTeam: false,
       resolvedFromInviteLink: false,
-      shouldMarkJoined: false,
-      matchedInviteToken: null,
     };
   }
 
   // 5. Regular shopper / guest (PEOPLE PERSON)
   return {
+    ...empty,
     effectiveEmail: storedEmail,
     matchedTeammate: null,
     isTeamRoute: route.isTeamRoute,
@@ -625,8 +700,6 @@ export function resolveSynchronousTeamEntry(params: {
     shouldAutoOpenEmployeeAlerts: false,
     shouldAutoOpenOwnerTeam: false,
     resolvedFromInviteLink: false,
-    shouldMarkJoined: false,
-    matchedInviteToken: null,
   };
 }
 

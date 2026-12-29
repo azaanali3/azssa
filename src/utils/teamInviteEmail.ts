@@ -1,15 +1,14 @@
 /**
- * Big Bazaar — Gmail Team Invite & Pluggable Email Delivery Adapter
+ * Big Bazaar — Email-Only Gmail Team Invite & Backend/Serverless Adapters
  *
- * Uses safe Gmail Web Compose (`https://mail.google.com/mail/?view=cm...`)
- * and `mailto:` links for instant client-side invite sending (no `window.open`
- * popups required).
- *
- * To enable fully automated background email delivery, set
- * `VITE_INVITE_EMAIL_ENDPOINT` to your backend endpoint or plug in one of:
- *   - EmailJS: emailjs.send(SERVICE_ID, TEMPLATE_ID, payload)
- *   - Supabase Edge Function: fetch(`${SUPABASE_URL}/functions/v1/send-invite`, ...)
- *   - Firebase Cloud Function: httpsCallable(functions, 'sendTeamInvite')(payload)
+ * Includes:
+ * 1. `sendTeamInviteEmail(payload)` — pluggable automated email delivery hook
+ *    (EmailJS / Supabase Edge Function / Firebase Cloud Function) + safe
+ *    Gmail Web Compose & `mailto:` fallbacks asking recipient for `OK` / `No thanks`.
+ * 2. `acceptTeamInviteViaApi(params)` & `declineTeamInviteViaApi(params)` —
+ *    clean hooks targeting `POST /api/team-invite/accept` & `/decline` (or
+ *    configurable `VITE_TEAM_INVITE_API_BASE` for Supabase/Firebase Functions)
+ *    with instant local fallback for same-browser testing.
  */
 
 export const INVITE_EMAIL_SUBJECT = 'You are invited to join Big Bazaar Team';
@@ -22,6 +21,8 @@ export interface TeamInviteEmailPayload {
   dutyWindow: string;
   inviteToken: string;
   inviteUrl: string;
+  acceptUrl?: string;
+  declineUrl?: string;
   subject?: string;
   bodyText?: string;
 }
@@ -34,20 +35,47 @@ export interface SendInviteEmailResult {
   error?: string;
 }
 
+export interface InviteDecisionApiResult {
+  ok: boolean;
+  mode: 'api' | 'local_fallback';
+  status: 'joined' | 'declined';
+  error?: string;
+}
+
+function getEnv(name: string): string {
+  try {
+    return (
+      (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.[
+        name
+      ]?.trim() || ''
+    );
+  } catch {
+    return '';
+  }
+}
+
 export function buildInviteEmailBody(payload: TeamInviteEmailPayload): string {
+  const acceptLine = payload.acceptUrl
+    ? `OK — Join as Employee: ${payload.acceptUrl}`
+    : `Open Invite (OK / No thanks): ${payload.inviteUrl}`;
+  const declineLine = payload.declineUrl
+    ? `No thanks — Decline: ${payload.declineUrl}`
+    : '';
+
   return [
     `Assalam-o-Alaikum ${payload.toName},`,
     '',
-    `You have been invited by ${payload.ownerEmail} to join the Big Bazaar Team as:`,
-    `- Role: ${payload.roleLabel}`,
-    `- Duty Time: ${payload.dutyWindow}`,
+    `${payload.ownerEmail} has invited you to join the Big Bazaar Team as an EMPLOYEE.`,
+    `Role: ${payload.roleLabel} | Shift: ${payload.dutyWindow}`,
     '',
-    'Click your personal one-click invite link below to activate your EMPLOYEE account and open your Alerts & duty shift right away:',
-    payload.inviteUrl,
+    'No verification code is needed. Choose an option below:',
     '',
-    `Invite Token: ${payload.inviteToken}`,
+    acceptLine,
+    ...(declineLine ? [declineLine] : []),
     '',
-    'Note: Please keep this link private to your email account.',
+    `Direct Link: ${payload.inviteUrl}`,
+    '',
+    'If you choose "No thanks", you will remain a regular Big Bazaar shopper (PEOPLE PERSON).',
     '— Big Bazaar Marketplace',
   ].join('\n');
 }
@@ -76,14 +104,13 @@ export function buildMailtoUrl(payload: TeamInviteEmailPayload): string {
 }
 
 /**
- * Clean pluggable adapter for sending team invite emails.
+ * Primary team invite email adapter.
  *
- * - When `VITE_INVITE_EMAIL_ENDPOINT` is configured, POSTs the invite JSON
- *   payload to that endpoint (EmailJS / Supabase Edge Function / Firebase Function).
- * - Otherwise returns pre-filled `gmailUrl` and `mailtoUrl` so the Owner can
- *   send the invite immediately via Gmail Compose with zero backend setup.
+ * Plug in EmailJS, Supabase Edge Function, or Firebase Cloud Function via
+ * `VITE_INVITE_EMAIL_ENDPOINT`. Falls back gracefully to pre-filled Gmail
+ * Compose and `mailto:` links so zero backend setup is required to test.
  */
-export async function sendInviteEmail(
+export async function sendTeamInviteEmail(
   payload: TeamInviteEmailPayload
 ): Promise<SendInviteEmailResult> {
   const subject = payload.subject || INVITE_EMAIL_SUBJECT;
@@ -95,10 +122,7 @@ export async function sendInviteEmail(
   };
   const gmailUrl = buildGmailComposeUrl(enriched);
   const mailtoUrl = buildMailtoUrl(enriched);
-
-  const endpoint = (
-    import.meta as unknown as { env?: Record<string, string | undefined> }
-  ).env?.VITE_INVITE_EMAIL_ENDPOINT?.trim();
+  const endpoint = getEnv('VITE_INVITE_EMAIL_ENDPOINT');
 
   if (endpoint) {
     try {
@@ -113,7 +137,7 @@ export async function sendInviteEmail(
           mode: 'gmail_compose',
           gmailUrl,
           mailtoUrl,
-          error: `Email provider returned HTTP ${response.status}. Opening Gmail Compose instead.`,
+          error: `Email provider returned HTTP ${response.status}. Use Gmail Compose to send.`,
         };
       }
       return {
@@ -128,7 +152,7 @@ export async function sendInviteEmail(
         mode: 'gmail_compose',
         gmailUrl,
         mailtoUrl,
-        error: 'Could not reach automated email provider. Use Gmail Compose to send now.',
+        error: 'Automated email provider unreachable. Use Gmail Compose to send now.',
       };
     }
   }
@@ -139,4 +163,72 @@ export async function sendInviteEmail(
     gmailUrl,
     mailtoUrl,
   };
+}
+
+// Keep backward-compatible alias
+export const sendInviteEmail = sendTeamInviteEmail;
+
+/**
+ * Serverless / backend hook for cross-device EMPLOYEE activation:
+ *   POST {VITE_TEAM_INVITE_API_BASE || ''}/api/team-invite/accept
+ *
+ * Swap in Supabase Edge Function / Firebase Cloud Function easily here.
+ * Falls back cleanly to local state + `localStorage` when no API server is attached.
+ */
+export async function acceptTeamInviteViaApi(params: {
+  inviteToken: string;
+  email: string;
+}): Promise<InviteDecisionApiResult> {
+  const apiBase = getEnv('VITE_TEAM_INVITE_API_BASE');
+  if (!apiBase) {
+    return { ok: true, mode: 'local_fallback', status: 'joined' };
+  }
+  try {
+    const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/team-invite/accept`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        inviteToken: params.inviteToken,
+        email: params.email.trim().toLowerCase(),
+        acceptedAt: new Date().toISOString(),
+      }),
+    });
+    if (!res.ok) {
+      return { ok: true, mode: 'local_fallback', status: 'joined' };
+    }
+    return { ok: true, mode: 'api', status: 'joined' };
+  } catch {
+    return { ok: true, mode: 'local_fallback', status: 'joined' };
+  }
+}
+
+/**
+ * Serverless / backend hook for declining an invite ("No thanks"):
+ *   POST {VITE_TEAM_INVITE_API_BASE || ''}/api/team-invite/decline
+ */
+export async function declineTeamInviteViaApi(params: {
+  inviteToken: string;
+  email: string;
+}): Promise<InviteDecisionApiResult> {
+  const apiBase = getEnv('VITE_TEAM_INVITE_API_BASE');
+  if (!apiBase) {
+    return { ok: true, mode: 'local_fallback', status: 'declined' };
+  }
+  try {
+    const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/team-invite/decline`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        inviteToken: params.inviteToken,
+        email: params.email.trim().toLowerCase(),
+        declinedAt: new Date().toISOString(),
+      }),
+    });
+    if (!res.ok) {
+      return { ok: true, mode: 'local_fallback', status: 'declined' };
+    }
+    return { ok: true, mode: 'api', status: 'declined' };
+  } catch {
+    return { ok: true, mode: 'local_fallback', status: 'declined' };
+  }
 }

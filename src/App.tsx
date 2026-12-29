@@ -22,6 +22,7 @@ import {
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProductCard } from './components/ProductCard';
 import type { AppPreferences, SettingsTab } from './components/SettingsDrawer';
+import { TeamInviteDecisionModal } from './components/TeamInviteDecisionModal';
 import { Toast, type ToastState } from './components/Toast';
 import { NotificationsDrawer, TopOrderBanner } from './components/TopOrderBanner';
 import type { VoiceCallTarget } from './components/VoiceCallModal';
@@ -41,6 +42,7 @@ import {
 } from './utils/aliGuard';
 import { stopSpeechSafe } from './utils/speech';
 import { flushStorageWrites, scheduleStorageWrite } from './utils/storage';
+import { acceptTeamInviteViaApi, declineTeamInviteViaApi } from './utils/teamInviteEmail';
 
 const CartCheckoutDrawer = lazy(() =>
   import('./components/CartCheckoutDrawer').then((m) => ({ default: m.CartCheckoutDrawer }))
@@ -278,6 +280,27 @@ function MarketplaceApp() {
             }
           : inv
       );
+    } else if (resolution.shouldMarkDeclined && resolution.declinedMemberId) {
+      const declinedIso = new Date().toISOString();
+      const targetId = resolution.declinedMemberId;
+      bootTeam = bootTeamRaw.map((m) =>
+        m.id === targetId
+          ? {
+              ...m,
+              inviteStatus: 'declined',
+              declinedAt: declinedIso,
+            }
+          : m
+      );
+      bootInvites = bootInvitesRaw.map((inv) =>
+        inv.memberId === targetId
+          ? {
+              ...inv,
+              status: 'declined',
+              declinedAt: declinedIso,
+            }
+          : inv
+      );
     }
 
     initialTeamBootstrapRef.current = {
@@ -414,6 +437,9 @@ function MarketplaceApp() {
   const [notificationsOpen, setNotificationsOpen] = useState<boolean>(
     () => initialBoot.resolution.shouldAutoOpenEmployeeAlerts
   );
+  const [pendingDecisionInvite, setPendingDecisionInvite] = useState<TeamMember | null>(
+    () => initialBoot.resolution.pendingDecisionInvite
+  );
   const [selectedCoinPack, setSelectedCoinPack] = useState<CoinPack | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [unlockModalPanel, setUnlockModalPanel] = useState<LockedPanelType | null>(null);
@@ -470,12 +496,16 @@ function MarketplaceApp() {
   const membershipOwned = isOwner || membership.active;
   const effectiveMembershipActive = membershipOwned && membershipModeActive;
 
-  // Recognized Team Mate (non-owner, non-kicked verified email inside Owner's team roster)
+  // Recognized Team Mate (non-owner, non-kicked, non-declined verified email inside Owner's roster)
   const currentTeamMate = useMemo(() => {
     if (!verifiedEmail || isOwner) return null;
     const normalized = verifiedEmail.trim().toLowerCase();
     if (kickedEmails.some((e) => e.trim().toLowerCase() === normalized)) return null;
-    return teamMembers.find((m) => m.email.toLowerCase() === normalized) || null;
+    return (
+      teamMembers.find(
+        (m) => m.email.toLowerCase() === normalized && m.inviteStatus !== 'declined'
+      ) || null
+    );
   }, [verifiedEmail, isOwner, teamMembers, kickedEmails]);
 
   // Targeted notifications: Owner sees all; Teammate sees only their own assigned orders
@@ -677,7 +707,29 @@ function MarketplaceApp() {
       if (resolved.shouldAutoOpenOwnerTeam) {
         setSettingsTab('team');
         setSettingsOpen(true);
+      } else if (resolved.shouldMarkDeclined && resolved.declinedMemberId) {
+        const declinedIso = new Date().toISOString();
+        const targetId = resolved.declinedMemberId;
+        setTeamMembers((prev) =>
+          prev.map((m) =>
+            m.id === targetId ? { ...m, inviteStatus: 'declined', declinedAt: declinedIso } : m
+          )
+        );
+        setTeamInvites((prev) =>
+          prev.map((inv) =>
+            inv.memberId === targetId ? { ...inv, status: 'declined', declinedAt: declinedIso } : inv
+          )
+        );
+        setPendingDecisionInvite(null);
+        setNotificationsOpen(false);
+        if (resolved.effectiveEmail !== verifiedEmail) {
+          setVerifiedEmail(resolved.effectiveEmail);
+        }
+        notify('Invitation declined. Continuing as PEOPLE PERSON.', 'info');
+      } else if (resolved.pendingDecisionInvite) {
+        setPendingDecisionInvite(resolved.pendingDecisionInvite);
       } else if (resolved.matchedTeammate && resolved.shouldAutoOpenEmployeeAlerts) {
+        setPendingDecisionInvite(null);
         if (resolved.resolvedFromInviteLink && resolved.effectiveEmail) {
           setVerifiedEmail(resolved.effectiveEmail);
         }
@@ -1237,12 +1289,14 @@ function MarketplaceApp() {
     const cleanEmail = member.email.trim().toLowerCase();
     const token = member.inviteToken || createInviteToken(cleanEmail);
     const nowIso = new Date().toISOString();
+    const existingMember = teamMembers.find((m) => m.email.toLowerCase() === cleanEmail);
     const newMember: TeamMember = {
       ...member,
       email: cleanEmail,
       inviteToken: token,
-      inviteStatus: member.inviteStatus || 'pending',
-      id: `tm_${Date.now()}`,
+      inviteStatus: 'pending',
+      declinedAt: undefined,
+      id: existingMember ? existingMember.id : `tm_${Date.now()}`,
       addedAt: nowIso,
     };
     const inviteRecord: TeamInviteRecord = {
@@ -1257,15 +1311,73 @@ function MarketplaceApp() {
       status: 'pending',
       createdAt: nowIso,
     };
-    setTeamMembers((prev) => [newMember, ...prev]);
+    setTeamMembers((prev) => [
+      newMember,
+      ...prev.filter((m) => m.email.toLowerCase() !== cleanEmail),
+    ]);
     setTeamInvites((prev) => [
       inviteRecord,
       ...prev.filter((inv) => inv.email.toLowerCase() !== cleanEmail),
     ]);
     notify(
-      `Added ${newMember.name} (${newMember.roleLabel}). Send their invite via Gmail or copy the link.`,
+      `Invite ready for ${cleanEmail}. Send via Gmail so they can tap OK or No thanks.`,
       'success'
     );
+  }
+
+  function handleAcceptTeamInvite(member: TeamMember) {
+    const joinedIso = new Date().toISOString();
+    const targetEmail = member.email.trim().toLowerCase();
+    setTeamMembers((prev) =>
+      prev.map((m) =>
+        m.id === member.id
+          ? { ...m, inviteStatus: 'joined', joinedAt: m.joinedAt || joinedIso, declinedAt: undefined }
+          : m
+      )
+    );
+    setTeamInvites((prev) =>
+      prev.map((inv) =>
+        inv.memberId === member.id || inv.email.trim().toLowerCase() === targetEmail
+          ? { ...inv, status: 'joined', joinedAt: inv.joinedAt || joinedIso, declinedAt: undefined }
+          : inv
+      )
+    );
+    setVerifiedEmail(member.email);
+    setPendingDecisionInvite(null);
+    setSettingsOpen(false);
+    setNotificationsOpen(true);
+    void acceptTeamInviteViaApi({
+      inviteToken: member.inviteToken || '',
+      email: member.email,
+    });
+    notify(`Welcome ${member.name}! EMPLOYEE badge activated immediately.`, 'success');
+  }
+
+  function handleDeclineTeamInvite(member: TeamMember) {
+    const declinedIso = new Date().toISOString();
+    const targetEmail = member.email.trim().toLowerCase();
+    setTeamMembers((prev) =>
+      prev.map((m) =>
+        m.id === member.id ? { ...m, inviteStatus: 'declined', declinedAt: declinedIso } : m
+      )
+    );
+    setTeamInvites((prev) =>
+      prev.map((inv) =>
+        inv.memberId === member.id || inv.email.trim().toLowerCase() === targetEmail
+          ? { ...inv, status: 'declined', declinedAt: declinedIso }
+          : inv
+      )
+    );
+    if (verifiedEmail && verifiedEmail.trim().toLowerCase() === targetEmail) {
+      setVerifiedEmail(null);
+    }
+    setPendingDecisionInvite(null);
+    setNotificationsOpen(false);
+    void declineTeamInviteViaApi({
+      inviteToken: member.inviteToken || '',
+      email: member.email,
+    });
+    notify('Invitation declined. You remain a PEOPLE PERSON shopper.', 'info');
   }
 
   function handleMarkInviteSent(memberId: string) {
@@ -3091,6 +3203,13 @@ function MarketplaceApp() {
           />
         </Suspense>
       )}
+
+      {/* Instant OK / No thanks confirmation modal when invite link has no explicit action */}
+      <TeamInviteDecisionModal
+        member={pendingDecisionInvite}
+        onAccept={handleAcceptTeamInvite}
+        onDecline={handleDeclineTeamInvite}
+      />
 
       <OfflineIndicator />
       <Toast toast={toast} onDismiss={() => setToast(null)} />
