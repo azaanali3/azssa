@@ -35,9 +35,25 @@ export interface TeamInviteRecord {
   inviteUrl: string;
   status: 'pending' | 'joined' | 'declined';
   createdAt: string;
+  expiresAt?: string;
   sentAt?: string;
   joinedAt?: string;
   declinedAt?: string;
+}
+
+export const INVITE_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+export interface TeamInviteError {
+  code:
+    | 'invalid_token'
+    | 'expired'
+    | 'not_found'
+    | 'kicked'
+    | 'email_mismatch'
+    | 'missing_token';
+  message: string;
+  attemptedEmail?: string;
+  attemptedToken?: string;
 }
 
 export const MAX_STRIKES = 3;
@@ -193,6 +209,9 @@ export interface OrderAssignment {
   aiReason?: 'sick-cover' | 'staff-shortage' | 'no-employee-fallback' | 'manual';
   pendingAiReplyAt?: number | null;
   pendingAiNextStage?: AiStage | null;
+  /** Owner-first triage state: every new order hits Owner Alerts first before Next dispatch */
+  ownerTriageStatus?: 'awaiting_owner' | 'dispatched_employee' | 'dispatched_baba_ai';
+  ownerUnread?: boolean;
 }
 
 export function buildAiReply(
@@ -507,6 +526,7 @@ export interface SyncTeamEntryResolution {
   shouldMarkDeclined: boolean;
   declinedMemberId: string | null;
   matchedInviteToken: string | null;
+  inviteError: TeamInviteError | null;
 }
 
 /**
@@ -544,6 +564,7 @@ export function resolveSynchronousTeamEntry(params: {
     shouldMarkDeclined: false,
     declinedMemberId: null as string | null,
     matchedInviteToken: null as string | null,
+    inviteError: null as TeamInviteError | null,
   };
 
   // 1. Preserve verified Owner session — never downgrade or escalate via URL
@@ -585,12 +606,68 @@ export function resolveSynchronousTeamEntry(params: {
         shouldAutoOpenEmployeeAlerts: false,
         shouldAutoOpenOwnerTeam: false,
         resolvedFromInviteLink: false,
+        inviteError: {
+          code: 'kicked',
+          message: `Access for ${route.email} has been revoked by the Big Bazaar Owner.`,
+          attemptedEmail: route.email,
+          attemptedToken: route.inviteToken || undefined,
+        },
       };
     }
 
     const inviteByToken = route.inviteToken
       ? teamInvites.find((inv) => inv.token === route.inviteToken)
       : undefined;
+
+    // Check explicit expiry on matched invite token record
+    if (
+      inviteByToken?.expiresAt &&
+      !Number.isNaN(Date.parse(inviteByToken.expiresAt)) &&
+      Date.now() > Date.parse(inviteByToken.expiresAt)
+    ) {
+      return {
+        ...empty,
+        effectiveEmail: storedEmail,
+        matchedTeammate: null,
+        isTeamRoute: true,
+        isKickedAttempt: false,
+        shouldAutoOpenEmployeeAlerts: false,
+        shouldAutoOpenOwnerTeam: false,
+        resolvedFromInviteLink: false,
+        inviteError: {
+          code: 'expired',
+          message:
+            'This team invitation link has expired. Ask the Owner to generate a fresh invite in Settings → Team Building.',
+          attemptedEmail: route.email || inviteByToken.email,
+          attemptedToken: route.inviteToken || undefined,
+        },
+      };
+    }
+
+    // Detect email mismatch when token belongs to a different teammate email
+    if (
+      inviteByToken &&
+      route.email &&
+      inviteByToken.email.trim().toLowerCase() !== route.email
+    ) {
+      return {
+        ...empty,
+        effectiveEmail: storedEmail,
+        matchedTeammate: null,
+        isTeamRoute: true,
+        isKickedAttempt: false,
+        shouldAutoOpenEmployeeAlerts: false,
+        shouldAutoOpenOwnerTeam: false,
+        resolvedFromInviteLink: false,
+        inviteError: {
+          code: 'email_mismatch',
+          message:
+            'This invite token does not match the email address in the link. Open the exact Gmail link sent to your email or ask the Owner to re-invite you.',
+          attemptedEmail: route.email,
+          attemptedToken: route.inviteToken || undefined,
+        },
+      };
+    }
 
     const matchedByInvite = teamMembers.find((m) => {
       const mEmail = m.email.trim().toLowerCase();
@@ -662,6 +739,55 @@ export function resolveSynchronousTeamEntry(params: {
         shouldAutoOpenOwnerTeam: false,
         resolvedFromInviteLink: true,
         matchedInviteToken: matchedToken,
+      };
+    }
+
+    // Never silently fail on an invalid or unmatched invite link — return a clear error
+    const emailExists = route.email
+      ? teamMembers.some((m) => m.email.trim().toLowerCase() === route.email)
+      : false;
+    return {
+      ...empty,
+      effectiveEmail: storedEmail,
+      matchedTeammate: null,
+      isTeamRoute: true,
+      isKickedAttempt: false,
+      shouldAutoOpenEmployeeAlerts: false,
+      shouldAutoOpenOwnerTeam: false,
+      resolvedFromInviteLink: false,
+      inviteError: {
+        code: emailExists ? 'invalid_token' : 'not_found',
+        message: emailExists
+          ? 'The invite token in this link is invalid or outdated. Ask the Owner to resend your invite or unlock below using your invited email.'
+          : 'No active team invite was found in this browser for this link. If the Owner invited you from another device, ask them to share the invite on a synced backend (VITE_TEAM_INVITE_API_BASE) or open the link in the same browser session.',
+        attemptedEmail: route.email || undefined,
+        attemptedToken: route.inviteToken || undefined,
+      },
+    };
+  }
+
+  // 2b. Bare #team route with no email/token — show unlock/retry card instead of blank state
+  if (route.isTeamRoute && !route.email && !route.inviteToken) {
+    const matchedStored = storedNorm && !kickedSet.has(storedNorm)
+      ? teamMembers.find(
+          (m) => m.email.trim().toLowerCase() === storedNorm && m.inviteStatus !== 'declined'
+        )
+      : undefined;
+    if (!matchedStored) {
+      return {
+        ...empty,
+        effectiveEmail: storedEmail,
+        matchedTeammate: null,
+        isTeamRoute: true,
+        isKickedAttempt: false,
+        shouldAutoOpenEmployeeAlerts: false,
+        shouldAutoOpenOwnerTeam: false,
+        resolvedFromInviteLink: false,
+        inviteError: {
+          code: 'missing_token',
+          message:
+            'Enter the exact email address invited by the Owner to unlock your EMPLOYEE workspace (Alerts, Orders & Address).',
+        },
       };
     }
   }

@@ -19,10 +19,12 @@ import {
   MEMBERSHIP_COIN_COST,
   type MembershipState,
 } from './components/MembershipCard';
+import { EmployeeWorkspace } from './components/EmployeeWorkspace';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProductCard } from './components/ProductCard';
 import type { AppPreferences, SettingsTab } from './components/SettingsDrawer';
 import { TeamInviteDecisionModal } from './components/TeamInviteDecisionModal';
+import { TeamInviteErrorModal } from './components/TeamInviteErrorModal';
 import { Toast, type ToastState } from './components/Toast';
 import { NotificationsDrawer, TopOrderBanner } from './components/TopOrderBanner';
 import type { VoiceCallTarget } from './components/VoiceCallModal';
@@ -42,11 +44,12 @@ import {
 } from './utils/aliGuard';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
-  fetchSharedOrderAlerts,
-  publishAssignmentUpdate,
-  publishOrderAlert,
-  subscribeOrderAlerts,
-} from './utils/orderAlertsSync';
+  createAlertsQueueAdapter,
+  getBrowserNotificationPermission,
+  requestOwnerBrowserNotificationPermission,
+  showOwnerOrderBrowserNotification,
+  type BrowserNotificationPermissionState,
+} from './utils/alertsQueueAdapter';
 import { stopSpeechSafe } from './utils/speech';
 import { flushStorageWrites, scheduleStorageWrite } from './utils/storage';
 import { acceptTeamInviteViaApi, declineTeamInviteViaApi } from './utils/teamInviteEmail';
@@ -85,8 +88,8 @@ import {
   formatDutyWindow,
   isMemberOnDuty,
   pickHumanPacedDelayMs,
-  pickOnDutyTeammate,
   playDutyAlarmBeep,
+  INVITE_EXPIRY_MS,
   resolveSynchronousTeamEntry,
   type CallReviewStatus,
   type CobraResetLogEntry,
@@ -94,6 +97,7 @@ import {
   type DutyAlarmLogEntry,
   type OrderAssignment,
   type SickReport,
+  type TeamInviteError,
   type TeamInviteRecord,
   type TeamMember,
   type VoiceCallLog,
@@ -437,6 +441,10 @@ function MarketplaceApp() {
     return typeof window !== 'undefined' ? window.innerWidth < 768 : false;
   });
   const [openOrderAssignmentId, setOpenOrderAssignmentId] = useState<string | null>(null);
+  const [orderModalInitialStep, setOrderModalInitialStep] = useState<'details' | 'next'>('details');
+  const [browserNotifPermission, setBrowserNotifPermission] =
+    useState<BrowserNotificationPermissionState>(() => getBrowserNotificationPermission());
+  const alertsQueue = useMemo(() => createAlertsQueueAdapter(), []);
   const [voiceCallTarget, setVoiceCallTarget] = useState<VoiceCallTarget | null>(null);
   const [ownerVoiceProfile, setOwnerVoiceProfile] = useState<OwnerVoiceProfile | null>(() =>
     readStorage<OwnerVoiceProfile | null>(STORAGE_KEYS.ownerVoiceProfile, null)
@@ -455,6 +463,9 @@ function MarketplaceApp() {
   );
   const [pendingDecisionInvite, setPendingDecisionInvite] = useState<TeamMember | null>(
     () => initialBoot.resolution.pendingDecisionInvite
+  );
+  const [inviteError, setInviteError] = useState<TeamInviteError | null>(
+    () => initialBoot.resolution.inviteError
   );
   const pwaInstall = usePWAInstall();
   const [showPostJoinInstallBanner, setShowPostJoinInstallBanner] = useState(false);
@@ -570,6 +581,43 @@ function MarketplaceApp() {
     }
     setSettingsTab(tab);
     setSettingsOpen(true);
+  }
+
+  function handleMarkOwnerAlertRead(assignmentId: string) {
+    if (!isOwner) return;
+    const existing = orderAssignments.find((a) => a.id === assignmentId);
+    if (!existing || !existing.ownerUnread) return;
+    const updated: OrderAssignment = { ...existing, ownerUnread: false };
+    setOrderAssignments((prev) =>
+      prev.map((a) => (a.id === assignmentId ? updated : a))
+    );
+    alertsQueue.updateAlert(updated);
+  }
+
+  function handleOpenOrderAssignment(
+    assignmentId: string,
+    step: 'details' | 'next' = 'details'
+  ) {
+    if (isOwner) {
+      handleMarkOwnerAlertRead(assignmentId);
+      setOrderModalInitialStep(step);
+    } else {
+      setOrderModalInitialStep('details');
+    }
+    setOpenOrderAssignmentId(assignmentId);
+  }
+
+  async function handleEnableOwnerBrowserAlerts() {
+    if (!isOwner) return;
+    const perm = await requestOwnerBrowserNotificationPermission();
+    setBrowserNotifPermission(perm);
+    if (perm === 'granted') {
+      notify('Owner browser order notifications enabled!', 'success');
+    } else if (perm === 'denied') {
+      notify('Browser notifications are blocked in site settings.', 'info');
+    } else {
+      notify('Browser notifications are unavailable in this view.', 'info');
+    }
   }
 
   function notify(
@@ -730,6 +778,12 @@ function MarketplaceApp() {
         ownerEmail: OWNER_EMAIL,
       });
       if (!resolved.isTeamRoute) return;
+      if (resolved.inviteError) {
+        setPendingDecisionInvite(null);
+        setInviteError(resolved.inviteError);
+        return;
+      }
+      setInviteError(null);
       if (resolved.shouldAutoOpenOwnerTeam) {
         setSettingsTab('team');
         setSettingsOpen(true);
@@ -785,10 +839,10 @@ function MarketplaceApp() {
     return () => window.removeEventListener('hashchange', handleTeamHashChange);
   }, [verifiedEmail, teamMembers, teamInvites, kickedEmails]);
 
-  // Live shared Order/Alerts store sync (BroadcastChannel + storage event + optional remote API).
-  // Ensures placed customer orders arrive immediately in Owner & assigned Employee Alerts.
+  // Live shared Owner-First AlertsQueueAdapter sync (BroadcastChannel + storage event + optional remote API).
+  // Incoming customer orders ALWAYS notify Owner Alerts first, then route via Owner's `Next` dispatch.
   useEffect(() => {
-    const unsubscribe = subscribeOrderAlerts({
+    const unsubscribe = alertsQueue.subscribe({
       onNewOrderAlert: (incomingOrder, incomingAssignment) => {
         setOrders((prev) =>
           prev.some((o) => o.id === incomingOrder.id) ? prev : [incomingOrder, ...prev]
@@ -798,31 +852,68 @@ function MarketplaceApp() {
             ? prev
             : [incomingAssignment, ...prev]
         );
-        if (
-          isOwnerRef.current ||
-          (currentTeamMate &&
-            incomingAssignment.assignedEmail &&
-            incomingAssignment.assignedEmail.toLowerCase() ===
-              currentTeamMate.email.toLowerCase())
-        ) {
-          const isFallback =
-            isOwnerRef.current && incomingAssignment.aiReason === 'no-employee-fallback';
+        if (isOwnerRef.current) {
+          showOwnerOrderBrowserNotification(incomingAssignment);
           notify(
-            isFallback
-              ? `No employee online — Baba AI fallback ready for ${incomingAssignment.orderNumber}!`
-              : `New order alert: ${incomingAssignment.orderNumber}!`,
+            `New order ${incomingAssignment.orderNumber} arrived in Owner Alerts! Open to click Next.`,
             'success',
             {
               label: 'Open',
-              onClick: () => setOpenOrderAssignmentId(incomingAssignment.id),
+              onClick: () => {
+                setOrderModalInitialStep('details');
+                setOpenOrderAssignmentId(incomingAssignment.id);
+              },
+            }
+          );
+        } else if (
+          currentTeamMate &&
+          incomingAssignment.assignedEmail &&
+          incomingAssignment.assignedEmail.toLowerCase() ===
+            currentTeamMate.email.toLowerCase()
+        ) {
+          notify(
+            `New order alert: ${incomingAssignment.orderNumber}!`,
+            'success',
+            {
+              label: 'Open',
+              onClick: () => {
+                setOrderModalInitialStep('details');
+                setOpenOrderAssignmentId(incomingAssignment.id);
+              },
             }
           );
         }
       },
       onAssignmentUpdated: (updated) => {
+        const isAssignedToCurrentEmployee =
+          !isOwnerRef.current &&
+          Boolean(currentTeamMate) &&
+          Boolean(updated.assignedEmail) &&
+          updated.assignedEmail!.toLowerCase() === currentTeamMate!.email.toLowerCase();
+
         setOrderAssignments((prev) => {
-          const exists = prev.some((a) => a.id === updated.id);
-          return exists
+          const prevItem = prev.find((a) => a.id === updated.id);
+          if (
+            isAssignedToCurrentEmployee &&
+            updated.status === 'active' &&
+            updated.ownerTriageStatus === 'dispatched_employee' &&
+            (!prevItem ||
+              prevItem.assignedEmail?.toLowerCase() !==
+                updated.assignedEmail?.toLowerCase())
+          ) {
+            notify(
+              `Order ${updated.orderNumber} assigned to your Alerts!`,
+              'success',
+              {
+                label: 'Open',
+                onClick: () => {
+                  setOrderModalInitialStep('details');
+                  setOpenOrderAssignmentId(updated.id);
+                },
+              }
+            );
+          }
+          return prevItem
             ? prev.map((a) => (a.id === updated.id ? updated : a))
             : [updated, ...prev];
         });
@@ -830,10 +921,28 @@ function MarketplaceApp() {
       onStorageSnapshot: (snapshot) => {
         setOrderAssignments(snapshot);
       },
+      onRemoteSync: (remote) => {
+        if (remote.orders.length > 0) {
+          setOrders((prev) => {
+            const seen = new Set(prev.map((o) => o.id));
+            const fresh = remote.orders.filter((o) => !seen.has(o.id));
+            return fresh.length > 0 ? [...fresh, ...prev] : prev;
+          });
+        }
+        if (remote.assignments.length > 0) {
+          setOrderAssignments((prev) => {
+            const map = new Map(prev.map((a) => [a.id, a]));
+            for (const item of remote.assignments) {
+              map.set(item.id, item);
+            }
+            return Array.from(map.values()).sort((a, b) => b.assignedAt - a.assignedAt);
+          });
+        }
+      },
     });
 
     if (isOwner || currentTeamMate) {
-      void fetchSharedOrderAlerts().then((remote) => {
+      void alertsQueue.fetchLatest().then((remote) => {
         if (!remote) return;
         if (remote.orders.length > 0) {
           setOrders((prev) => {
@@ -855,7 +964,7 @@ function MarketplaceApp() {
     }
 
     return unsubscribe;
-  }, [isOwner, currentTeamMate]);
+  }, [alertsQueue, isOwner, currentTeamMate]);
 
   // Monitor active on-duty Employee presence (visibilitychange / window blur)
   // with a 2-second grace debounce before triggering the Owner's Duty Absence Alarm.
@@ -1312,22 +1421,11 @@ function MarketplaceApp() {
       })
     );
 
-    // Route new order to an active on-duty teammate OR automatically to Baba AI
-    // fallback (Owner-voiced outgoing customer call + 10-minute pacing queue)
-    const assignedMember = pickOnDutyTeammate(teamMembers, orderAssignments);
+    // ALWAYS notify the OWNER Alerts queue first (unread + awaiting_owner).
+    // Owner reviews the alert and clicks `Next` to dispatch to an Employee
+    // OR to Baba AI (Owner-voiced outgoing customer call).
     const assignedAt = Date.now();
-    const sickCover = Boolean(assignedMember?.aiCoverActive);
-    const noEmployeeAvailable = !assignedMember;
-    const aiCovering = sickCover || staffShortageAiMode || noEmployeeAvailable;
     const itemCount = cart.reduce((sum, it) => sum + it.quantity, 0);
-    const ctx = {
-      buyerName: order.buyerName,
-      shippingCity: order.shippingCity,
-      shippingAddress: order.shippingAddress,
-      totalPkr: order.total,
-      itemCount,
-      ownerInstruction: ownerAiInstruction,
-    };
 
     const assignment: OrderAssignment = {
       id: `sla_${assignedAt}`,
@@ -1341,90 +1439,39 @@ function MarketplaceApp() {
       buyerAddress: order.shippingAddress,
       total: order.total,
       itemCount,
-      assignedMemberId: assignedMember ? assignedMember.id : null,
-      assignedEmail: assignedMember ? assignedMember.email : null,
-      assignedName: assignedMember
-        ? assignedMember.name
-        : noEmployeeAvailable
-        ? 'Baba AI (بابا) · No-Employee Fallback'
-        : 'Baba AI (بابا) · Staff Shortage',
-      assignedRole: assignedMember
-        ? assignedMember.roleLabel
-        : 'Baba AI (Owner Voice)',
+      assignedMemberId: null,
+      assignedEmail: null,
+      assignedName: 'Owner Alerts (Awaiting Next)',
+      assignedRole: 'Owner Dispatch',
       assignedAt,
       deadlineAt: assignedAt + ORDER_SLA_MS,
       status: 'active',
       dismissedBanner: false,
-      handledByAI: aiCovering,
-      aiReason: sickCover
-        ? 'sick-cover'
-        : noEmployeeAvailable
-        ? 'no-employee-fallback'
-        : staffShortageAiMode
-        ? 'staff-shortage'
-        : undefined,
-      aiStage: aiCovering ? 'received' : undefined,
-      aiReplies: aiCovering ? [buildAiReply('received', order.orderNumber, ctx)] : undefined,
-      pendingAiNextStage: aiCovering ? 'verifying' : null,
-      pendingAiReplyAt: aiCovering ? assignedAt + pickHumanPacedDelayMs() : null,
+      handledByAI: false,
+      ownerTriageStatus: 'awaiting_owner',
+      ownerUnread: true,
+      pendingAiNextStage: null,
+      pendingAiReplyAt: null,
     };
 
     setSavedShipping(payload.shipping);
     setOrders((prev) => [order, ...prev]);
     setOrderAssignments((prev) => [assignment, ...prev]);
-    // Push immediately into shared order/alerts adapter (zero debounce lag)
-    publishOrderAlert({ order, assignment });
+    // Push immediately into shared AlertsQueueAdapter (zero debounce lag)
+    alertsQueue.pushOrderAlert({ order, assignment });
     setCart([]);
 
-    // No-Employee Auto-Fallback: trigger outgoing customer call ONLY in Owner context
-    // (never exposes Baba AI or call modal to regular customers).
-    if (noEmployeeAvailable && isOwner) {
-      setVoiceCallTarget({
-        orderId: order.id,
-        orderNumber: order.orderNumber,
-        customerName: order.buyerName,
-        customerPhone: order.shippingPhone || 'Not provided',
-        shippingCity: order.shippingCity,
-        shippingAddress: order.shippingAddress,
-        totalPkr: order.total,
-        ownerInstruction: ownerAiInstruction,
-        addressMissing: !order.shippingAddress?.trim(),
-        whatsappConfirmed: Boolean(order.whatsappConfirmed),
-        whatsappNumber: order.whatsappNumber || order.shippingPhone,
-        fallbackReason: 'no_employee_available',
-        orderMessagesSnapshot: assignment.aiReplies,
-      });
-    }
-
     // STRICT ROLE-GATED ORDER NOTIFICATIONS:
-    // ONLY Owner & assigned Employee see Alerts, routing, SLA timers, or "Open".
+    // ONLY Owner receives incoming order Alerts ("Open" -> details -> "Next").
     // Regular PEOPLE PERSON customers receive a clean storefront confirmation ONLY.
     if (isOwner) {
+      showOwnerOrderBrowserNotification(assignment);
       notify(
-        noEmployeeAvailable
-          ? `No employee online! Order ${order.orderNumber} triggered Baba AI Owner-voiced outgoing fallback call.`
-          : aiCovering
-          ? `Order ${order.orderNumber} picked up by Baba AI (بابا) (10-min pacing active)!`
-          : assignedMember
-          ? `Order ${order.orderNumber} routed to ${assignedMember.name} (5:00 timer started)!`
-          : `Order ${order.orderNumber} placed and queued for Owner.`,
+        `New order ${order.orderNumber} arrived in Owner Alerts! Click Open → Next to dispatch.`,
         'success',
         {
           label: 'Open',
-          onClick: () => setOpenOrderAssignmentId(assignment.id),
-        }
-      );
-    } else if (
-      currentTeamMate &&
-      assignment.assignedEmail &&
-      assignment.assignedEmail.toLowerCase() === currentTeamMate.email.toLowerCase()
-    ) {
-      notify(
-        `Order ${order.orderNumber} placed & assigned to your shift.`,
-        'success',
-        {
-          label: 'Open',
-          onClick: () => setOpenOrderAssignmentId(assignment.id),
+          onClick: () => handleOpenOrderAssignment(assignment.id, 'details'),
         }
       );
     } else {
@@ -1462,6 +1509,7 @@ function MarketplaceApp() {
       inviteUrl: buildDirectTeamInviteUrl({ email: cleanEmail, inviteToken: token }),
       status: 'pending',
       createdAt: nowIso,
+      expiresAt: new Date(Date.now() + INVITE_EXPIRY_MS).toISOString(),
     };
     setTeamMembers((prev) => [
       newMember,
@@ -1506,13 +1554,14 @@ function MarketplaceApp() {
     );
     setVerifiedEmail(member.email);
     setPendingDecisionInvite(null);
+    setInviteError(null);
     setSettingsOpen(false);
-    setNotificationsOpen(true);
+    setNotificationsOpen(false);
     void acceptTeamInviteViaApi({
       inviteToken: member.inviteToken || '',
       email: member.email,
     });
-    notify(`Welcome ${member.name}! EMPLOYEE badge activated & Alerts opened.`, 'success');
+    notify(`Welcome ${member.name}! EMPLOYEE workspace (Alerts, Orders & Address) opened.`, 'success');
   }
 
   function handleDeclineTeamInvite(member: TeamMember) {
@@ -1534,12 +1583,56 @@ function MarketplaceApp() {
       setVerifiedEmail(null);
     }
     setPendingDecisionInvite(null);
+    setInviteError(null);
     setNotificationsOpen(false);
     void declineTeamInviteViaApi({
       inviteToken: member.inviteToken || '',
       email: member.email,
     });
     notify('Invitation declined. You remain a PEOPLE PERSON shopper.', 'info');
+  }
+
+  function handleClearInviteError() {
+    setInviteError(null);
+    try {
+      if (typeof window !== 'undefined' && (window.location.search || window.location.hash)) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+    } catch {
+      // Ignore restricted history APIs
+    }
+  }
+
+  function handleRetryInviteUnlock(emailInput: string) {
+    const clean = emailInput.trim().toLowerCase();
+    if (kickedEmails.some((e) => e.trim().toLowerCase() === clean)) {
+      setInviteError({
+        code: 'kicked',
+        message: `Access for ${clean} has been revoked by the Big Bazaar Owner.`,
+        attemptedEmail: clean,
+      });
+      return;
+    }
+    const matched = teamMembers.find(
+      (m) => m.email.trim().toLowerCase() === clean && m.inviteStatus !== 'declined'
+    );
+    if (matched) {
+      setInviteError(null);
+      if (matched.inviteStatus === 'joined') {
+        setVerifiedEmail(matched.email);
+        setSettingsOpen(false);
+        setNotificationsOpen(false);
+        notify(`Welcome back ${matched.name}! EMPLOYEE workspace unlocked.`, 'success');
+      } else {
+        setPendingDecisionInvite(matched);
+      }
+      return;
+    }
+    setInviteError({
+      code: 'not_found',
+      message: `No active team invitation was found in this browser for ${clean}. Ask the Owner to invite this email in Settings → Team Building (or connect VITE_TEAM_INVITE_API_BASE for cross-device invites).`,
+      attemptedEmail: clean,
+    });
   }
 
   function handleMarkInviteSent(memberId: string) {
@@ -1717,6 +1810,38 @@ function MarketplaceApp() {
     const nowMs = Date.now();
     const orderMatch = orders.find((o) => o.id === assignment.orderId);
     const phone = orderMatch?.shippingPhone || assignment.buyerPhone || '';
+    const hasOnlineEmployee = teamMembers.some(
+      (m) => m.inviteStatus !== 'declined' && !m.aiCoverActive && isMemberOnDuty(m) && !m.steppedAway
+    );
+    const existing = orderAssignments.find((a) => a.id === assignment.id) || assignment;
+    const replies = existing.aiReplies ? [...existing.aiReplies] : [];
+    const newReply = buildAiReply('received', existing.orderNumber, {
+      buyerName: existing.buyerName,
+      shippingCity: existing.buyerCity,
+      shippingAddress: existing.buyerAddress,
+      totalPkr: existing.total,
+      itemCount: existing.itemCount,
+      ownerInstruction: ownerAiInstruction,
+    });
+    const updatedAssignment: OrderAssignment = {
+      ...existing,
+      assignedMemberId: null,
+      assignedEmail: null,
+      assignedName: 'Baba AI (بابا)',
+      assignedRole: 'AI Dispatch & Outgoing Call',
+      assignedAt: nowMs,
+      deadlineAt: nowMs + ORDER_SLA_MS,
+      status: 'active',
+      handledByAI: true,
+      ownerTriageStatus: 'dispatched_baba_ai',
+      ownerUnread: false,
+      aiReason: hasOnlineEmployee ? 'manual' : 'no-employee-fallback',
+      aiStage: 'received',
+      aiReplies: [...replies, newReply],
+      pendingAiNextStage: 'verifying',
+      pendingAiReplyAt: nowMs + pickHumanPacedDelayMs(),
+      dismissedBanner: false,
+    };
 
     setStaffShortageAiMode(true);
     setCobraSafetyStatus('safe');
@@ -1725,40 +1850,28 @@ function MarketplaceApp() {
     setActiveCobraOrderId(assignment.orderId);
 
     setOrderAssignments((prev) =>
-      prev.map((a) => {
-        if (a.id !== assignment.id) return a;
-        const replies = a.aiReplies ? [...a.aiReplies] : [];
-        return {
-          ...a,
-          assignedName: 'Baba AI (بابا)',
-          assignedRole: 'AI Dispatch & Outgoing Call',
-          assignedAt: nowMs,
-          deadlineAt: nowMs + ORDER_SLA_MS,
-          status: 'active',
-          handledByAI: true,
-          aiReason: 'manual',
-          aiStage: 'received',
-          aiReplies: [
-            ...replies,
-            buildAiReply('received', a.orderNumber, {
-              buyerName: a.buyerName,
-              shippingCity: a.buyerCity,
-              shippingAddress: a.buyerAddress,
-              totalPkr: a.total,
-              itemCount: a.itemCount,
-              ownerInstruction: ownerAiInstruction,
-            }),
-          ],
-          pendingAiNextStage: 'verifying',
-          pendingAiReplyAt: nowMs + pickHumanPacedDelayMs(),
-          dismissedBanner: false,
-        };
-      })
+      prev.map((a) => (a.id === assignment.id ? updatedAssignment : a))
     );
+    alertsQueue.updateAlert(updatedAssignment);
 
-    openSettings('cobra');
+    setVoiceCallTarget({
+      orderId: existing.orderId,
+      orderNumber: existing.orderNumber,
+      customerName: existing.buyerName,
+      customerPhone: phone || 'Not provided',
+      shippingCity: orderMatch?.shippingCity || existing.buyerCity,
+      shippingAddress: orderMatch?.shippingAddress || existing.buyerAddress,
+      totalPkr: existing.total,
+      ownerInstruction: ownerAiInstruction,
+      addressMissing: !(orderMatch?.shippingAddress || existing.buyerAddress || '').trim(),
+      whatsappConfirmed: Boolean(orderMatch?.whatsappConfirmed ?? existing.whatsappConfirmed),
+      whatsappNumber: orderMatch?.whatsappNumber || existing.buyerWhatsapp || phone,
+      fallbackReason: hasOnlineEmployee ? 'manual_owner' : 'no_employee_available',
+      orderMessagesSnapshot: updatedAssignment.aiReplies,
+    });
+
     notify(
-      `Passed ${assignment.orderNumber} & phone ${phone || 'number'} to Baba AI (بابا). Click Trace then Start Outgoing Call!`,
+      `Dispatched ${assignment.orderNumber} to Baba AI (بابا) — starting Owner-voiced outgoing call!`,
       'success'
     );
   }
@@ -2157,7 +2270,7 @@ function MarketplaceApp() {
     setOrderAssignments((prev) =>
       prev.map((a) => (a.id === assignmentId ? updatedTarget : a))
     );
-    publishAssignmentUpdate(updatedTarget);
+    alertsQueue.updateAlert(updatedTarget);
     setOrders((prev) =>
       prev.map((o) =>
         o.id === target.orderId && o.status === 'Pending'
@@ -2184,13 +2297,19 @@ function MarketplaceApp() {
       deadlineAt: nowMs + ORDER_SLA_MS,
       status: 'active',
       dismissedBanner: false,
+      handledByAI: false,
+      aiReason: undefined,
+      ownerTriageStatus: 'dispatched_employee',
+      ownerUnread: false,
+      pendingAiNextStage: null,
+      pendingAiReplyAt: null,
     };
     setOrderAssignments((prev) =>
       prev.map((a) => (a.id === assignmentId ? updatedAssignment : a))
     );
-    publishAssignmentUpdate(updatedAssignment);
+    alertsQueue.updateAlert(updatedAssignment);
     notify(
-      `Reassigned order to ${member.name} with a fresh 5:00 timer${
+      `Dispatched ${existing.orderNumber} to ${member.name}'s Alerts with a fresh 5:00 timer${
         isMemberOnDuty(member) ? ' (On Duty).' : ' (Off Duty).'
       }`,
       'info'
@@ -2200,7 +2319,7 @@ function MarketplaceApp() {
   function handleDismissBanner(assignmentId: string) {
     const existing = orderAssignments.find((a) => a.id === assignmentId);
     if (existing) {
-      publishAssignmentUpdate({ ...existing, dismissedBanner: true });
+      alertsQueue.updateAlert({ ...existing, dismissedBanner: true });
     }
     setOrderAssignments((prev) =>
       prev.map((a) => (a.id === assignmentId ? { ...a, dismissedBanner: true } : a))
@@ -2828,6 +2947,73 @@ function MarketplaceApp() {
     ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-2.5'
     : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4';
 
+  // STRICT EMPLOYEE WORKSPACE:
+  // For non-Owner EMPLOYEES, render ONLY Alerts, Orders, and Address.
+  // Hide Settings, Owner Left Dock, Trace, Baba AI, Ali AI, and storefront/cart/membership controls.
+  if (currentTeamMate && !isOwner) {
+    return (
+      <>
+        <EmployeeWorkspace
+          employee={currentTeamMate}
+          assignments={visibleAssignments}
+          orders={orders}
+          showInstallBanner={showPostJoinInstallBanner}
+          isIOS={pwaInstall.isIOS}
+          isInstalled={pwaInstall.isInstalled}
+          isInstallable={pwaInstall.isInstallable}
+          onInstallApp={() => {
+            void pwaInstall.install();
+          }}
+          onDismissInstallBanner={() => setShowPostJoinInstallBanner(false)}
+          onOpenOrder={(assignment) => handleOpenOrderAssignment(assignment.id, 'details')}
+          onMarkDone={handleMarkOrderDone}
+          onSignOut={() => {
+            setVerifiedEmail(null);
+            setOpenOrderAssignmentId(null);
+            setNotificationsOpen(false);
+            setSettingsOpen(false);
+            handleClearInviteError();
+            notify('Signed out of Employee workspace.', 'info');
+          }}
+          onNotify={notify}
+        />
+
+        {openOrderAssignmentId && (
+          <Suspense fallback={null}>
+            <FullOrderDetailsModal
+              assignment={visibleAssignments.find((a) => a.id === openOrderAssignmentId) || null}
+              order={(() => {
+                const a = visibleAssignments.find((x) => x.id === openOrderAssignmentId);
+                return a ? orders.find((o) => o.id === a.orderId) || null : null;
+              })()}
+              teamMembers={teamMembers}
+              isOwner={false}
+              isEmployee
+              initialStep="details"
+              ownerEmail={OWNER_EMAIL}
+              onClose={() => {
+                setOpenOrderAssignmentId(null);
+                setOrderModalInitialStep('details');
+              }}
+              onAssignToEmployee={() => {}}
+              onAssignToCobraAi={() => {}}
+              onMarkDone={handleMarkOrderDone}
+            />
+          </Suspense>
+        )}
+
+        <TeamInviteErrorModal
+          error={inviteError}
+          onRetryUnlock={handleRetryInviteUnlock}
+          onClose={handleClearInviteError}
+        />
+
+        <OfflineIndicator />
+        <Toast toast={toast} onDismiss={() => setToast(null)} />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#FAFAFA] text-[#111827] flex flex-col overflow-x-clip pb-[calc(70px+env(safe-area-inset-bottom))] md:pb-0">
       <Header
@@ -2872,7 +3058,7 @@ function MarketplaceApp() {
       <TopOrderBanner
         assignment={activeBannerAssignment}
         isOwner={isOwner}
-        onOpenOrder={(assignment) => setOpenOrderAssignmentId(assignment.id)}
+        onOpenOrder={(assignment) => handleOpenOrderAssignment(assignment.id, 'details')}
         onDismiss={handleDismissBanner}
       />
 
@@ -3365,7 +3551,7 @@ function MarketplaceApp() {
             onAcknowledgeAlarms={handleAcknowledgeAlarms}
             onTriggerEmployeeAway={handleTriggerEmployeeAway}
             onReturnEmployeeToDuty={handleReturnEmployeeToDuty}
-            onOpenOrderDetails={(assignment) => setOpenOrderAssignmentId(assignment.id)}
+            onOpenOrderDetails={(assignment) => handleOpenOrderAssignment(assignment.id, 'details')}
             onAddSampleRoster={handleAddSampleRoster}
             onSubmitSickReport={handleSubmitSickReport}
             onApproveSickReport={handleApproveSickReport}
@@ -3410,7 +3596,7 @@ function MarketplaceApp() {
         notificationCount={activeNotificationCount}
         activeBannerAssignment={activeBannerAssignment}
         onOpenNotifications={() => setNotificationsOpen(true)}
-        onOpenBannerOrder={(assignment) => setOpenOrderAssignmentId(assignment.id)}
+        onOpenBannerOrder={(assignment) => handleOpenOrderAssignment(assignment.id, 'details')}
         onOpenSettings={() => openSettings('team')}
         activeSection={
           notificationsOpen
@@ -3432,7 +3618,16 @@ function MarketplaceApp() {
           teamMembers={teamMembers}
           assignments={visibleAssignments}
           pendingReportsCount={isOwner ? pendingReportsCount : 0}
-          onOpenOrder={(assignment) => setOpenOrderAssignmentId(assignment.id)}
+          browserNotifPermission={isOwner ? browserNotifPermission : 'unsupported'}
+          syncMode={alertsQueue.syncMode}
+          onEnableBrowserNotifications={isOwner ? handleEnableOwnerBrowserAlerts : undefined}
+          onOpenOrder={(assignment) => handleOpenOrderAssignment(assignment.id, 'details')}
+          onOpenOrderNext={
+            isOwner
+              ? (assignment) => handleOpenOrderAssignment(assignment.id, 'next')
+              : undefined
+          }
+          onMarkOwnerRead={isOwner ? handleMarkOwnerAlertRead : undefined}
           onMarkDone={handleMarkOrderDone}
           onOpenTeamPanel={() => openSettings('team')}
           onTriggerEmployeeAway={handleTriggerEmployeeAway}
@@ -3452,7 +3647,12 @@ function MarketplaceApp() {
             teamMembers={teamMembers}
             isOwner={isOwner}
             isEmployee={Boolean(currentTeamMate) && !isOwner}
-            onClose={() => setOpenOrderAssignmentId(null)}
+            initialStep={orderModalInitialStep}
+            ownerEmail={OWNER_EMAIL}
+            onClose={() => {
+              setOpenOrderAssignmentId(null);
+              setOrderModalInitialStep('details');
+            }}
             onAssignToEmployee={handleReassignOrder}
             onAssignToCobraAi={handleAssignOrderToCobraAi}
             onMarkDone={handleMarkOrderDone}
@@ -3498,6 +3698,13 @@ function MarketplaceApp() {
         member={pendingDecisionInvite}
         onAccept={handleAcceptTeamInvite}
         onDecline={handleDeclineTeamInvite}
+      />
+
+      {/* Error / retry card for invalid, expired, mismatched, revoked, or incomplete invite links */}
+      <TeamInviteErrorModal
+        error={inviteError}
+        onRetryUnlock={handleRetryInviteUnlock}
+        onClose={handleClearInviteError}
       />
 
       <OfflineIndicator />

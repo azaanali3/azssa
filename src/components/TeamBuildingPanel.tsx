@@ -43,7 +43,9 @@ import {
 import { SickReportForm } from './SickReportForm';
 import type { VoiceCallTarget } from './VoiceCallModal';
 import {
+  INVITE_EMAIL_SUBJECT,
   buildGmailComposeUrl,
+  buildInviteEmailBody,
   buildMailtoUrl,
   sendTeamInviteEmail,
   type TeamInviteEmailPayload,
@@ -149,6 +151,8 @@ export function TeamBuildingPanel({
     url: string;
     acceptUrl: string;
     declineUrl: string;
+    subject: string;
+    bodyText: string;
     gmailUrl: string;
     mailtoUrl: string;
   } | null>(null);
@@ -444,7 +448,8 @@ export function TeamBuildingPanel({
     const inviteUrl = buildDirectTeamInviteUrl({ email: cleanEmail, inviteToken });
     const acceptUrl = buildTeamInviteActionUrl({ email: cleanEmail, inviteToken }, 'accept');
     const declineUrl = buildTeamInviteActionUrl({ email: cleanEmail, inviteToken }, 'decline');
-    const emailPayload: TeamInviteEmailPayload = {
+    const subject = INVITE_EMAIL_SUBJECT;
+    const basePayload: TeamInviteEmailPayload = {
       toEmail: cleanEmail,
       toName: derivedName,
       ownerEmail,
@@ -454,9 +459,21 @@ export function TeamBuildingPanel({
       inviteUrl,
       acceptUrl,
       declineUrl,
+      subject,
+    };
+    const bodyText = buildInviteEmailBody(basePayload);
+    const emailPayload: TeamInviteEmailPayload = {
+      ...basePayload,
+      bodyText,
     };
     const gmailUrl = buildGmailComposeUrl(emailPayload);
     const mailtoUrl = buildMailtoUrl(emailPayload);
+
+    if (!inviteToken.trim() || !inviteUrl.trim() || !bodyText.trim() || !gmailUrl) {
+      setError('Could not generate a complete invite message. Please double-check the email and retry.');
+      return;
+    }
+
     setLastInviteLink(inviteUrl);
     setLastInvitedInfo({
       name: derivedName,
@@ -467,6 +484,8 @@ export function TeamBuildingPanel({
       url: inviteUrl,
       acceptUrl,
       declineUrl,
+      subject,
+      bodyText,
       gmailUrl,
       mailtoUrl,
     });
@@ -476,6 +495,8 @@ export function TeamBuildingPanel({
     void sendTeamInviteEmail(emailPayload).then((result) => {
       if (result.mode === 'provider' && result.ok) {
         onNotify?.(`Invite email sent automatically to ${cleanEmail}!`, 'success');
+      } else if (!result.ok && result.error) {
+        onNotify?.(result.error, 'info');
       }
     });
   }
@@ -931,6 +952,8 @@ export function TeamBuildingPanel({
                             inviteUrl: lastInvitedInfo.url,
                             acceptUrl: lastInvitedInfo.acceptUrl,
                             declineUrl: lastInvitedInfo.declineUrl,
+                            subject: lastInvitedInfo.subject,
+                            bodyText: lastInvitedInfo.bodyText,
                           },
                           matchedMember?.id,
                           'primary'
@@ -995,6 +1018,51 @@ export function TeamBuildingPanel({
                 </button>
               </div>
             </div>
+            {lastInvitedInfo && (
+              <div
+                data-testid="invite-email-preview"
+                className="rounded-lg bg-white border border-red-200 p-2.5 space-y-1.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-[#991B1B]">
+                    Subject: <span className="text-gray-900 font-semibold">{lastInvitedInfo.subject}</span>
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="copy-invite-body-button"
+                    onClick={() => {
+                      const fullMsg = `Subject: ${lastInvitedInfo.subject}\n\n${lastInvitedInfo.bodyText}`;
+                      try {
+                        navigator.clipboard?.writeText(fullMsg);
+                      } catch {
+                        // Fallback silently
+                      }
+                      setCopiedKey('email-body');
+                      window.setTimeout(() => {
+                        setCopiedKey((prev) => (prev === 'email-body' ? null : prev));
+                      }, 2000);
+                      onNotify?.('Full invite email copied to clipboard!', 'success');
+                    }}
+                    className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-gray-200 bg-[#FAFAFA] hover:bg-gray-100 text-[11px] font-bold text-gray-800 cursor-pointer"
+                  >
+                    {copiedKey === 'email-body' ? (
+                      <>
+                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                        <span>Copied Email</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Copy Full Email</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <pre className="text-[11px] leading-relaxed text-gray-700 whitespace-pre-wrap font-sans max-h-36 overflow-y-auto bg-[#FAFAFA] border border-gray-100 rounded p-2">
+                  {lastInvitedInfo.bodyText}
+                </pre>
+              </div>
+            )}
             <p className="text-[11px] text-gray-600 leading-snug">
               <strong>Note:</strong> Browsers block silent auto-downloads and require backend email delivery (<code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">VITE_INVITE_EMAIL_ENDPOINT</code>) for real cross-inbox mail. Set <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">VITE_ORDERS_ALERTS_API_BASE</code> and <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">VITE_TEAM_INVITE_API_BASE</code> for cross-device sync (local fallback works instantly).
             </p>

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   Bot,
   CheckCircle2,
   Clock,
@@ -8,10 +10,12 @@ import {
   MessageCircle,
   Package,
   Phone,
+  ShieldCheck,
   UserCheck,
   X,
 } from 'lucide-react';
 import { applyImageFallback, formatPKR } from '../data/catalog';
+import { OWNER_EMAIL } from '../config/owner';
 import type { Order } from '../types/marketplace';
 import {
   formatDutyWindow,
@@ -27,6 +31,8 @@ interface FullOrderDetailsModalProps {
   teamMembers: TeamMember[];
   isOwner: boolean;
   isEmployee: boolean;
+  initialStep?: 'details' | 'next';
+  ownerEmail?: string;
   onClose: () => void;
   onAssignToEmployee: (assignmentId: string, memberId: string) => void;
   onAssignToCobraAi: (assignment: OrderAssignment) => void;
@@ -39,23 +45,27 @@ export function FullOrderDetailsModal({
   teamMembers,
   isOwner,
   isEmployee,
+  initialStep = 'details',
+  ownerEmail = OWNER_EMAIL,
   onClose,
   onAssignToEmployee,
   onAssignToCobraAi,
   onMarkDone,
 }: FullOrderDetailsModalProps) {
   const [selectedMemberId, setSelectedMemberId] = useState<string>('');
+  const [step, setStep] = useState<'details' | 'next'>(isOwner ? initialStep : 'details');
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     if (!assignment) return;
+    setStep(isOwner ? initialStep : 'details');
     const defaultMember =
       assignment.assignedMemberId ||
       teamMembers.find((m) => isMemberOnDuty(m))?.id ||
       teamMembers[0]?.id ||
       '';
     setSelectedMemberId(defaultMember);
-  }, [assignment, teamMembers]);
+  }, [assignment, teamMembers, isOwner, initialStep]);
 
   useEffect(() => {
     if (!assignment) return;
@@ -103,8 +113,10 @@ export function FullOrderDetailsModal({
             </div>
             <p className="text-xs text-red-100 mt-0.5">
               {isOwner
-                ? 'Review everything submitted by the customer and hand off to an Employee or Baba AI (بابا).'
-                : 'Review everything submitted by the customer and complete your assigned order slip.'}
+                ? step === 'next'
+                  ? 'Step 2 of 2: Choose whether to route to an Employee or Baba AI (outgoing customer call).'
+                  : 'Step 1 of 2: Review the submitted order details, then click Next to dispatch.'
+                : 'Review everything submitted by the customer and click Done once complete.'}
             </p>
           </div>
           <button
@@ -278,88 +290,141 @@ export function FullOrderDetailsModal({
             )}
           </div>
 
-          {/* Dispatch / Handoff Actions */}
-          <div className="bg-white rounded-xl border-2 border-red-200 p-4 space-y-3.5">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#DC2626]">
-              Hand Off Order
-            </h3>
-
-            {/* 1. Assign to Employee */}
-            <div className="rounded-xl bg-[#FAFAFA] border border-gray-200 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-bold text-gray-900 inline-flex items-center gap-1.5">
-                  <UserCheck className="w-4 h-4 text-[#111827]" />
-                  Assign to Employee (Starts 05:00 SLA)
-                </span>
-                <span className="text-[11px] text-gray-500">
-                  {activeRoster.length} active in roster
+          {/* Dispatch / Handoff Actions — Strictly Owner Next Step (hidden from Employees & Customers) */}
+          {isOwner && step === 'next' && (
+            <div
+              data-testid="owner-next-dispatch-panel"
+              className="bg-white rounded-xl border-2 border-[#DC2626] p-4 space-y-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#DC2626]">
+                  Next — Choose Dispatch Destination
+                </h3>
+                <span className="px-2 py-0.5 rounded bg-red-50 text-[#991B1B] text-[10px] font-bold uppercase">
+                  Owner Only
                 </span>
               </div>
-              {activeRoster.length > 0 ? (
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <select
-                    aria-label="Select employee from Team Building roster"
-                    data-testid="assign-employee-select"
-                    value={selectedMemberId}
-                    onChange={(e) => setSelectedMemberId(e.target.value)}
-                    className="flex-1 h-10 px-3 rounded-lg border border-gray-300 bg-white text-xs sm:text-sm font-medium focus:border-[#DC2626] focus:outline-none"
-                  >
-                    {activeRoster.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name} — {m.roleLabel} ({isMemberOnDuty(m) ? 'On Duty' : formatDutyWindow(m)})
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    data-testid="assign-to-employee-button"
-                    onClick={() => {
-                      if (!selectedMemberId) return;
-                      onAssignToEmployee(assignment.id, selectedMemberId);
-                      onClose();
-                    }}
-                    className="h-10 px-4 rounded-lg bg-[#111827] hover:bg-gray-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
-                  >
-                    <UserCheck className="w-4 h-4" />
-                    <span>Assign to Employee</span>
-                  </button>
-                </div>
-              ) : (
-                <p className="text-xs text-gray-500">
-                  {isOwner
-                    ? 'No active employees in Team Building yet. Add teammates in Settings → Team Building or hand off directly to Baba AI (بابا) below.'
-                    : 'No active employees available right now. Please contact the Owner for reassignment.'}
-                </p>
-              )}
-            </div>
 
-            {/* 2. Assign to Baba AI (بابا) — OWNER ONLY (completely hidden from Employees & PEOPLE PERSON) */}
-            {isOwner && (
-              <button
-                type="button"
-                data-testid="assign-to-cobra-ai-button"
-                onClick={() => {
-                  onAssignToCobraAi(assignment);
-                  onClose();
-                }}
-                className="w-full h-12 rounded-xl text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors bg-[#DC2626] hover:bg-[#B91C1C] text-white cursor-pointer shadow-sm"
-              >
-                <Bot className="w-5 h-5" />
-                <span>Assign to Baba AI (بابا) — Send {phone}</span>
-              </button>
-            )}
-          </div>
+              {/* Choice 1: Assign to Employee */}
+              <div className="rounded-xl bg-[#FAFAFA] border border-gray-200 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-gray-900 inline-flex items-center gap-1.5">
+                    <UserCheck className="w-4 h-4 text-[#111827]" />
+                    Assign to Employee (Sends to Employee Alerts)
+                  </span>
+                  <span className="text-[11px] text-gray-500">
+                    {activeRoster.length} active
+                  </span>
+                </div>
+                {activeRoster.length > 0 ? (
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <select
+                      aria-label="Select employee from Team Building roster"
+                      data-testid="assign-employee-select"
+                      value={selectedMemberId}
+                      onChange={(e) => setSelectedMemberId(e.target.value)}
+                      className="flex-1 h-10 px-3 rounded-lg border border-gray-300 bg-white text-xs sm:text-sm font-medium focus:border-[#DC2626] focus:outline-none"
+                    >
+                      {activeRoster.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name} — {m.roleLabel} ({isMemberOnDuty(m) ? 'On Duty' : formatDutyWindow(m)})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      data-testid="assign-to-employee-button"
+                      onClick={() => {
+                        if (!selectedMemberId) return;
+                        onAssignToEmployee(assignment.id, selectedMemberId);
+                        onClose();
+                      }}
+                      className="h-10 px-4 rounded-lg bg-[#111827] hover:bg-gray-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+                    >
+                      <UserCheck className="w-4 h-4" />
+                      <span>Assign to Employee</span>
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-xs text-gray-500">
+                    No active employees in Team Building yet. Add teammates in Settings → Team Building or choose Baba AI below.
+                  </p>
+                )}
+              </div>
+
+              {/* Choice 2: Assign to Baba AI (بابا) — OWNER ONLY Outgoing Call */}
+              <div className="rounded-xl bg-red-50/60 border border-red-200 p-3.5 space-y-2.5">
+                <div className="flex items-start justify-between gap-2 flex-wrap">
+                  <div className="space-y-0.5">
+                    <span className="text-xs font-extrabold text-[#991B1B] inline-flex items-center gap-1.5">
+                      <Bot className="w-4 h-4" />
+                      Assign to Baba AI (بابا) — Outgoing Customer Call
+                    </span>
+                    <p className="text-[11px] text-gray-700">
+                      Starts an outgoing call to <strong>{phone}</strong> with 10-minute paced replies, auto-recording &amp; full-screen audit log.
+                    </p>
+                  </div>
+                </div>
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#991B1B] bg-white border border-red-200 rounded-lg px-2.5 py-1">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Voice Provided By: Owner Only ({ownerEmail})</span>
+                </p>
+                <button
+                  type="button"
+                  data-testid="assign-to-cobra-ai-button"
+                  onClick={() => {
+                    onAssignToCobraAi(assignment);
+                    onClose();
+                  }}
+                  className="w-full h-11 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors bg-[#DC2626] hover:bg-[#B91C1C] text-white cursor-pointer shadow-sm"
+                >
+                  <Phone className="w-4 h-4" />
+                  <span>Assign to Baba AI &amp; Start Outgoing Call</span>
+                </button>
+                <p className="text-[10px] text-gray-500">
+                  Demo simulation fallback active; real PSTN calls require server-side telephony APIs and recording disclosure.
+                </p>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer */}
         <div className="px-5 py-3.5 bg-white border-t border-gray-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-9 px-4 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer"
-          >
-            Close
-          </button>
+          <div className="flex items-center gap-2">
+            {isOwner && step === 'next' ? (
+              <button
+                type="button"
+                data-testid="order-details-back-button"
+                onClick={() => setStep('details')}
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Details</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onClose}
+                className="h-9 px-4 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer"
+              >
+                Close
+              </button>
+            )}
+          </div>
+
+          {isOwner && assignment.status !== 'completed' && step === 'details' && (
+            <button
+              type="button"
+              data-testid="order-details-next-button"
+              onClick={() => setStep('next')}
+              className="inline-flex items-center gap-1.5 h-9 px-5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold cursor-pointer shadow-xs"
+            >
+              <span>Next</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+
           {isEmployee && assignment.status !== 'completed' ? (
             <button
               type="button"
@@ -373,11 +438,7 @@ export function FullOrderDetailsModal({
               <CheckCircle2 className="w-4 h-4" />
               <span>Done (Employee Only)</span>
             </button>
-          ) : !isEmployee && assignment.status !== 'completed' ? (
-            <span className="text-[11px] font-semibold text-gray-500">
-              Order &ldquo;Done&rdquo; button is restricted to assigned Employees
-            </span>
-          ) : null}
+          ) : !isEmployee && !isOwner && assignment.status !== 'completed' ? null : null}
         </div>
       </div>
     </div>

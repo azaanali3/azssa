@@ -54,72 +54,129 @@ function getEnv(name: string): string {
   }
 }
 
+function assertNonEmptyInviteFields(payload: TeamInviteEmailPayload): {
+  toEmail: string;
+  toName: string;
+  ownerEmail: string;
+  roleLabel: string;
+  dutyWindow: string;
+  inviteToken: string;
+  inviteUrl: string;
+  subject: string;
+  bodyText: string;
+} | null {
+  const toEmail = payload.toEmail.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) return null;
+  const inviteToken = payload.inviteToken.trim();
+  const inviteUrl = payload.inviteUrl.trim();
+  if (!inviteToken || !inviteUrl) return null;
+
+  const toName = payload.toName.trim() || toEmail.split('@')[0] || 'Teammate';
+  const ownerEmail = payload.ownerEmail.trim() || 'Big Bazaar Owner';
+  const roleLabel = payload.roleLabel.trim() || 'Order Handler';
+  const dutyWindow = payload.dutyWindow.trim() || '24 Hours (All Day)';
+  const subject = (payload.subject || INVITE_EMAIL_SUBJECT).trim() || INVITE_EMAIL_SUBJECT;
+  const bodyText =
+    (payload.bodyText || '').trim() ||
+    buildInviteEmailBody({
+      ...payload,
+      toEmail,
+      toName,
+      ownerEmail,
+      roleLabel,
+      dutyWindow,
+      inviteToken,
+      inviteUrl,
+      subject,
+    });
+
+  if (!subject || !bodyText) return null;
+  return {
+    toEmail,
+    toName,
+    ownerEmail,
+    roleLabel,
+    dutyWindow,
+    inviteToken,
+    inviteUrl,
+    subject,
+    bodyText,
+  };
+}
+
 export function buildInviteEmailBody(payload: TeamInviteEmailPayload): string {
-  const acceptLine = payload.acceptUrl
-    ? `Yes — Join as Employee: ${payload.acceptUrl}`
-    : `Open Invite (Yes / No): ${payload.inviteUrl}`;
-  const declineLine = payload.declineUrl
-    ? `No — Decline Invite: ${payload.declineUrl}`
+  const toName = payload.toName.trim() || payload.toEmail.split('@')[0] || 'Teammate';
+  const ownerEmail = payload.ownerEmail.trim() || 'Big Bazaar Owner';
+  const roleLabel = payload.roleLabel.trim() || 'Order Handler';
+  const dutyWindow = payload.dutyWindow.trim() || '24 Hours (All Day)';
+  const acceptLine = payload.acceptUrl?.trim()
+    ? `Yes — Join as Employee: ${payload.acceptUrl.trim()}`
+    : `Open Invite (Yes / No): ${payload.inviteUrl.trim()}`;
+  const declineLine = payload.declineUrl?.trim()
+    ? `No — Decline Invite: ${payload.declineUrl.trim()}`
     : '';
 
   return [
-    `Assalam-o-Alaikum ${payload.toName},`,
+    `Assalam-o-Alaikum ${toName},`,
     '',
-    `${payload.ownerEmail} has invited you to join the Big Bazaar Team as an EMPLOYEE.`,
-    `Role: ${payload.roleLabel} | Shift: ${payload.dutyWindow}`,
+    `${ownerEmail} has invited you to join the Big Bazaar Team as an EMPLOYEE.`,
+    `Role: ${roleLabel} | Shift: ${dutyWindow}`,
+    `Invite Token: ${payload.inviteToken.trim()}`,
     '',
     'Would you like to join Big Bazaar as an Employee? (No verification code needed)',
     '',
     acceptLine,
     ...(declineLine ? [declineLine] : []),
     '',
-    `Direct Join Link: ${payload.inviteUrl}`,
+    `Direct Join Link: ${payload.inviteUrl.trim()}`,
     '',
-    'Choosing "Yes" activates your EMPLOYEE badge, opens Alerts, and lets you install the Big Bazaar app.',
+    'Choosing "Yes" activates your EMPLOYEE workspace (Alerts, Orders & Address only) and lets you install the Big Bazaar app.',
     'Choosing "No" keeps you as a regular Big Bazaar shopper (PEOPLE PERSON).',
     '— Big Bazaar Marketplace',
   ].join('\n');
 }
 
 export function buildGmailComposeUrl(payload: TeamInviteEmailPayload): string {
-  const subject = payload.subject || INVITE_EMAIL_SUBJECT;
-  const body = payload.bodyText || buildInviteEmailBody(payload);
-  const params = new URLSearchParams({
-    view: 'cm',
-    fs: '1',
-    to: payload.toEmail,
-    su: subject,
-    body,
-  });
-  return `https://mail.google.com/mail/?${params.toString()}`;
+  const safe = assertNonEmptyInviteFields(payload);
+  if (!safe) return '';
+  // Use encodeURIComponent (%20) instead of URLSearchParams (+) so Gmail & email
+  // clients never render literal '+' characters inside the subject or body.
+  return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
+    safe.toEmail
+  )}&su=${encodeURIComponent(safe.subject)}&body=${encodeURIComponent(safe.bodyText)}`;
 }
 
 export function buildMailtoUrl(payload: TeamInviteEmailPayload): string {
-  const subject = payload.subject || INVITE_EMAIL_SUBJECT;
-  const body = payload.bodyText || buildInviteEmailBody(payload);
-  const params = new URLSearchParams({
-    subject,
-    body,
-  });
-  return `mailto:${encodeURIComponent(payload.toEmail)}?${params.toString()}`;
+  const safe = assertNonEmptyInviteFields(payload);
+  if (!safe) return '';
+  return `mailto:${encodeURIComponent(safe.toEmail)}?subject=${encodeURIComponent(
+    safe.subject
+  )}&body=${encodeURIComponent(safe.bodyText)}`;
 }
 
 /**
  * Primary team invite email adapter.
  *
- * Plug in EmailJS, Supabase Edge Function, or Firebase Cloud Function via
+ * Plug in EmailJS, Resend, Supabase Edge Function, or Firebase Cloud Function via
  * `VITE_INVITE_EMAIL_ENDPOINT`. Falls back gracefully to pre-filled Gmail
  * Compose and `mailto:` links so zero backend setup is required to test.
  */
 export async function sendTeamInviteEmail(
   payload: TeamInviteEmailPayload
 ): Promise<SendInviteEmailResult> {
-  const subject = payload.subject || INVITE_EMAIL_SUBJECT;
-  const bodyText = payload.bodyText || buildInviteEmailBody(payload);
+  const safe = assertNonEmptyInviteFields(payload);
+  if (!safe) {
+    return {
+      ok: false,
+      mode: 'gmail_compose',
+      gmailUrl: '',
+      mailtoUrl: '',
+      error: 'Invite email, token, link, and message body must all be non-empty.',
+    };
+  }
   const enriched: TeamInviteEmailPayload = {
     ...payload,
-    subject,
-    bodyText,
+    ...safe,
   };
   const gmailUrl = buildGmailComposeUrl(enriched);
   const mailtoUrl = buildMailtoUrl(enriched);

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Bell,
   BellRing,
   Bot,
@@ -11,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatPKR } from '../data/catalog';
+import type { BrowserNotificationPermissionState } from '../utils/alertsQueueAdapter';
 import {
   MAX_STRIKES,
   formatDutyWindow,
@@ -78,6 +80,8 @@ export function TopOrderBanner({
             <strong className="font-bold mr-1.5">
               {assignment.handledByAI && isOwner
                 ? 'BABA AI (بابا) COVERING:'
+                : isOwner && assignment.ownerTriageStatus === 'awaiting_owner'
+                ? 'AWAITING OWNER DISPATCH:'
                 : isMissed
                 ? 'SLA MISSED / ESCALATED:'
                 : 'NEW ORDER ALERT:'}
@@ -139,7 +143,12 @@ interface NotificationsDrawerProps {
   teamMembers?: TeamMember[];
   assignments: OrderAssignment[];
   pendingReportsCount?: number;
+  browserNotifPermission?: BrowserNotificationPermissionState;
+  syncMode?: 'remote_api' | 'local_broadcast_fallback';
+  onEnableBrowserNotifications?: () => void;
   onOpenOrder: (assignment: OrderAssignment) => void;
+  onOpenOrderNext?: (assignment: OrderAssignment) => void;
+  onMarkOwnerRead?: (id: string) => void;
   onMarkDone: (id: string) => void;
   onOpenTeamPanel: () => void;
   onTriggerEmployeeAway?: (memberId: string, reason: string) => void;
@@ -156,7 +165,12 @@ export function NotificationsDrawer({
   teamMembers = [],
   assignments,
   pendingReportsCount = 0,
+  browserNotifPermission = 'default',
+  syncMode = 'local_broadcast_fallback',
+  onEnableBrowserNotifications,
   onOpenOrder,
+  onOpenOrderNext,
+  onMarkOwnerRead,
   onMarkDone,
   onOpenTeamPanel,
   onTriggerEmployeeAway,
@@ -174,6 +188,10 @@ export function NotificationsDrawer({
 
   if (!open) return null;
 
+  const ownerUnreadCount = isOwner
+    ? assignments.filter((a) => a.ownerUnread && a.status !== 'completed').length
+    : 0;
+
   return (
     <div
       role="dialog"
@@ -187,23 +205,67 @@ export function NotificationsDrawer({
     >
       <div className="bg-white w-full max-w-md h-full flex flex-col shadow-2xl">
         <div className="px-5 h-16 border-b border-gray-200 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2">
-            <Bell className="w-5 h-5 text-[#DC2626]" />
-            <h2 className="font-display text-lg font-bold text-gray-900">
-              {isOwner ? 'All Order & Team Alerts' : 'My Duty Orders'}
+          <div className="flex items-center gap-2 min-w-0">
+            <Bell className="w-5 h-5 text-[#DC2626] shrink-0" />
+            <h2 className="font-display text-lg font-bold text-gray-900 truncate">
+              {isOwner ? 'Owner Order Alerts' : 'My Duty Orders'}
             </h2>
+            {isOwner && ownerUnreadCount > 0 && (
+              <span
+                data-testid="owner-alerts-unread-badge"
+                className="px-2 py-0.5 rounded bg-[#DC2626] text-white text-[10px] font-extrabold uppercase tabular-nums shrink-0"
+              >
+                {ownerUnreadCount} New
+              </span>
+            )}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close notifications"
-            className="w-8 h-8 rounded-lg hover:bg-gray-100 flex items-center justify-center text-gray-600 cursor-pointer"
+            className="w-8 h-8 rounded-lg hover:bg-gray-100 flex items-center justify-center text-gray-600 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#FAFAFA]">
+          {isOwner && (
+            <div className="rounded-xl bg-white border border-gray-200 p-3 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="min-w-0">
+                <span className="font-bold text-gray-900 block">
+                  Browser Order Notifications
+                </span>
+                <span className="text-gray-500">
+                  Sync: {syncMode === 'remote_api' ? 'Realtime API' : 'Local + Cross-Tab'} ·{' '}
+                  {browserNotifPermission === 'granted'
+                    ? 'Alerts ON'
+                    : browserNotifPermission === 'denied'
+                    ? 'Blocked in browser'
+                    : browserNotifPermission === 'unsupported'
+                    ? 'Not supported'
+                    : 'Not enabled'}
+                </span>
+              </div>
+              {browserNotifPermission === 'default' && onEnableBrowserNotifications && (
+                <button
+                  type="button"
+                  data-testid="owner-enable-browser-alerts"
+                  onClick={onEnableBrowserNotifications}
+                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-[#111827] hover:bg-gray-800 text-white text-[11px] font-bold cursor-pointer shrink-0"
+                >
+                  <BellRing className="w-3 h-3" />
+                  <span>Enable Alerts</span>
+                </button>
+              )}
+              {browserNotifPermission === 'granted' && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px] uppercase shrink-0">
+                  <CheckCircle2 className="w-3 h-3" />
+                  ON
+                </span>
+              )}
+            </div>
+          )}
           {isOwner && pendingReportsCount > 0 && (
             <button
               type="button"
@@ -316,18 +378,38 @@ export function NotificationsDrawer({
               const remainingMs = Math.max(0, a.deadlineAt - now);
               const status =
                 a.status === 'active' && remainingMs === 0 ? 'missed' : a.status;
+              const isUnreadOwner = Boolean(isOwner && a.ownerUnread && status !== 'completed');
+              const isAwaitingOwner = Boolean(
+                isOwner && a.ownerTriageStatus === 'awaiting_owner' && status !== 'completed'
+              );
               return (
                 <div
                   key={a.id}
-                  className="bg-white rounded-xl border border-gray-200 p-4 space-y-2.5"
+                  className={`bg-white rounded-xl p-4 space-y-2.5 ${
+                    isUnreadOwner
+                      ? 'border-2 border-[#DC2626] shadow-xs'
+                      : 'border border-gray-200'
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="font-display text-sm font-bold text-gray-900 tabular-nums">
-                        {a.orderNumber} · {formatPKR(a.total)}
-                      </p>
-                      <p className="text-xs text-gray-500 truncate">
-                        Buyer: {a.buyerName} · Assigned: {a.assignedName}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {isUnreadOwner && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#DC2626] text-white text-[9px] font-extrabold uppercase tracking-wider">
+                            NEW
+                          </span>
+                        )}
+                        {isAwaitingOwner && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold uppercase tracking-wider">
+                            Awaiting Next
+                          </span>
+                        )}
+                        <p className="font-display text-sm font-bold text-gray-900 tabular-nums">
+                          {a.orderNumber} · {formatPKR(a.total)}
+                        </p>
+                      </div>
+                      <p className="text-xs text-gray-500 truncate mt-0.5">
+                        Buyer: {a.buyerName} · {a.assignedName}
                       </p>
                     </div>
                     {status === 'active' && (
@@ -370,6 +452,7 @@ export function NotificationsDrawer({
                       type="button"
                       data-testid={`notif-open-order-${a.orderNumber}`}
                       onClick={() => {
+                        if (isOwner) onMarkOwnerRead?.(a.id);
                         onClose();
                         onOpenOrder(a);
                       }}
@@ -378,6 +461,21 @@ export function NotificationsDrawer({
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>Open</span>
                     </button>
+                    {isOwner && status !== 'completed' && onOpenOrderNext && (
+                      <button
+                        type="button"
+                        data-testid={`notif-next-order-${a.orderNumber}`}
+                        onClick={() => {
+                          onMarkOwnerRead?.(a.id);
+                          onClose();
+                          onOpenOrderNext(a);
+                        }}
+                        className="h-9 px-3.5 rounded-lg bg-[#111827] hover:bg-gray-800 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <span>Next</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     {isEmployee && status !== 'completed' && (
                       <button
                         type="button"
