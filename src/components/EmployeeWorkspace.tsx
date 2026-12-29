@@ -119,15 +119,15 @@ export function EmployeeWorkspace({
     >
       {/* Minimal Employee Header — EMPLOYEE badge directly above Big Bazaar */}
       <header className="sticky top-0 z-40 bg-white border-b border-gray-200">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-[64px] flex items-center justify-between gap-3">
-          <div className="flex flex-col items-start justify-center whitespace-nowrap shrink-0">
+        <div className="max-w-5xl mx-auto px-3 sm:px-6 min-h-[68px] md:min-h-[76px] py-1.5 flex items-center justify-between gap-2.5 sm:gap-4">
+          <div className="flex flex-col items-center justify-center whitespace-nowrap shrink-0 px-0.5 py-0.5">
             <span
               data-testid="header-role-badge"
-              className="inline-flex items-center px-1.5 py-[1px] rounded text-[9px] sm:text-[10px] font-extrabold tracking-wider uppercase leading-tight mb-0.5 bg-[#991B1B] text-white ring-1 ring-red-200"
+              className="inline-flex items-center justify-center px-2.5 py-[3px] rounded text-[10px] sm:text-[11px] font-extrabold tracking-[0.14em] uppercase leading-none mb-1 bg-[#991B1B] text-white ring-1 ring-red-200 shadow-xs whitespace-nowrap"
             >
               EMPLOYEE
             </span>
-            <span className="font-display text-lg sm:text-xl font-bold tracking-tight text-[#111827] leading-none">
+            <span className="font-display text-lg sm:text-xl md:text-2xl font-bold tracking-tight text-[#111827] leading-none">
               Big Bazaar
             </span>
           </div>

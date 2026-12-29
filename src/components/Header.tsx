@@ -109,7 +109,7 @@ export function Header({
 
   return (
     <header className="sticky top-0 z-40 bg-white border-b border-gray-200">
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-4 md:px-6 h-[64px] md:h-[70px] flex items-center justify-between gap-2.5 md:gap-6">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-4 md:px-6 min-h-[68px] md:min-h-[76px] py-1.5 flex items-center justify-between gap-2.5 md:gap-6">
         {/* Zone 1: Role Badge DIRECTLY ABOVE Big Bazaar logo */}
         <button
           type="button"
@@ -117,19 +117,19 @@ export function Header({
             onSelectTab('home');
             setDropdownOpen(false);
           }}
-          className="flex flex-col items-start justify-center whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626] rounded py-0.5"
+          className="flex flex-col items-center justify-center whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626] rounded px-0.5 py-0.5"
         >
           <span
             data-testid="header-role-badge"
-            className={`inline-flex items-center gap-1 px-1.5 py-[1px] rounded text-[9px] sm:text-[10px] font-bold tracking-wider uppercase leading-tight mb-0.5 ${
+            className={`inline-flex items-center justify-center gap-1 rounded leading-none mb-1 whitespace-nowrap ${
               isOwner
-                ? 'bg-[#DC2626] text-white'
+                ? 'px-2 py-[3px] text-[10px] sm:text-[11px] font-extrabold tracking-[0.12em] uppercase bg-[#DC2626] text-white shadow-xs'
                 : isTeamMate
-                ? 'bg-[#991B1B] text-white ring-1 ring-red-200'
-                : 'bg-[#111827] text-white'
+                ? 'px-2.5 py-[3px] text-[10px] sm:text-[11px] font-extrabold tracking-[0.14em] uppercase bg-[#991B1B] text-white ring-1 ring-red-200 shadow-xs'
+                : 'px-1.5 py-[2px] text-[9px] sm:text-[10px] font-bold tracking-wider uppercase bg-[#111827] text-white'
             }`}
           >
-            {isOwner && <Crown className="w-2.5 h-2.5" />}
+            {isOwner && <Crown className="w-2.5 h-2.5 shrink-0" />}
             {isOwner ? 'OWNER' : isTeamMate ? 'EMPLOYEE' : 'PEOPLE PERSON'}
           </span>
           <span className="font-display text-base sm:text-lg md:text-2xl font-bold tracking-tight text-[#111827] leading-none">
