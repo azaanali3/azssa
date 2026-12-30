@@ -23,6 +23,7 @@ import { AcceptInviteInstallScreen } from './components/AcceptInviteInstallScree
 import { EmployeeWorkspace } from './components/EmployeeWorkspace';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProductCard } from './components/ProductCard';
+import { SplashScreen } from './components/SplashScreen';
 import type { AppPreferences, SettingsTab } from './components/SettingsDrawer';
 import { TeamInviteDecisionModal } from './components/TeamInviteDecisionModal';
 import { TeamInviteErrorModal } from './components/TeamInviteErrorModal';
@@ -524,6 +525,16 @@ function MarketplaceApp() {
     },
   });
   const [showPostJoinInstallBanner, setShowPostJoinInstallBanner] = useState(false);
+  const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(true);
+  const isPwaLaunch = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('source') === 'pwa' || isStandalonePwa();
+    } catch {
+      return false;
+    }
+  }, []);
   const [selectedCoinPack, setSelectedCoinPack] = useState<CoinPack | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [unlockModalPanel, setUnlockModalPanel] = useState<LockedPanelType | null>(null);
@@ -3142,6 +3153,12 @@ function MarketplaceApp() {
         />
         <OfflineIndicator />
         <Toast toast={toast} onDismiss={() => setToast(null)} />
+        {showLaunchSplash && (
+          <SplashScreen
+            durationMs={isPwaLaunch ? 900 : 550}
+            onDone={() => setShowLaunchSplash(false)}
+          />
+        )}
       </>
     );
   }
@@ -3211,6 +3228,12 @@ function MarketplaceApp() {
 
         <OfflineIndicator />
         <Toast toast={toast} onDismiss={() => setToast(null)} />
+        {showLaunchSplash && (
+          <SplashScreen
+            durationMs={isPwaLaunch ? 900 : 550}
+            onDone={() => setShowLaunchSplash(false)}
+          />
+        )}
       </>
     );
   }
@@ -3910,6 +3933,12 @@ function MarketplaceApp() {
 
       <OfflineIndicator />
       <Toast toast={toast} onDismiss={() => setToast(null)} />
+      {showLaunchSplash && (
+        <SplashScreen
+          durationMs={isPwaLaunch ? 900 : 550}
+          onDone={() => setShowLaunchSplash(false)}
+        />
+      )}
     </div>
   );
 }

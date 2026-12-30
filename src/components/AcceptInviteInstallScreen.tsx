@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import {
   CheckCircle2,
   Download,
+  ImageDown,
   Mail,
   MoreVertical,
   Share,
@@ -8,6 +10,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import type { PendingEmployeeInvite } from '../utils/pendingEmployeeInvite';
+import { downloadBigBazaarLogo } from '../utils/logoDownload';
 
 interface AcceptInviteInstallScreenProps {
   invite: PendingEmployeeInvite;
@@ -38,6 +41,16 @@ export function AcceptInviteInstallScreen({
   onActivateEmployee,
   onDecline,
 }: AcceptInviteInstallScreenProps) {
+  const [logoSaved, setLogoSaved] = useState(false);
+
+  async function handleSaveLogo() {
+    const ok = await downloadBigBazaarLogo();
+    if (ok) {
+      setLogoSaved(true);
+      window.setTimeout(() => setLogoSaved(false), 2600);
+    }
+  }
+
   return (
     <div
       data-testid="accept-invite-install-screen"
@@ -63,9 +76,11 @@ export function AcceptInviteInstallScreen({
       <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
         <div className="w-full max-w-md bg-white rounded-2xl border-2 border-[#DC2626]/25 shadow-xl overflow-hidden">
           <div className="bg-[#DC2626] px-5 py-5 text-white flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-6 h-6" />
-            </div>
+            <img
+              src="/pwa-192x192.png"
+              alt="Big Bazaar Luxury Shopping Logo"
+              className="w-12 h-12 rounded-xl object-cover ring-2 ring-white/30 shadow-sm shrink-0 bg-[#9B0A16]"
+            />
             <div>
               <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-red-100">
                 Team Invitation
@@ -203,6 +218,27 @@ export function AcceptInviteInstallScreen({
                   ? 'Open EMPLOYEE Workspace'
                   : 'Accept & Enter EMPLOYEE Workspace'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="invite-save-logo-button"
+              onClick={() => {
+                void handleSaveLogo();
+              }}
+              className="w-full h-10 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-100/80 text-[#991B1B] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            >
+              {logoSaved ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  <span className="text-emerald-700">Logo PNG Saved!</span>
+                </>
+              ) : (
+                <>
+                  <ImageDown className="w-4 h-4" />
+                  <span>Save Logo to Gallery (PNG)</span>
+                </>
+              )}
             </button>
 
             <button

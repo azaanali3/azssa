@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  ImageDown,
   LogOut,
   MapPin,
   MessageCircle,
@@ -15,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatPKR } from '../data/catalog';
+import { downloadBigBazaarLogo } from '../utils/logoDownload';
 import type { Order } from '../types/marketplace';
 import {
   formatDutyWindow,
@@ -202,6 +204,18 @@ export function EmployeeWorkspace({
                   <span>Install</span>
                 </button>
               )}
+              <button
+                type="button"
+                data-testid="employee-save-logo-button"
+                onClick={async () => {
+                  const ok = await downloadBigBazaarLogo();
+                  if (ok) onNotify?.('Big Bazaar logo PNG downloaded!', 'success');
+                }}
+                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-white/25 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer"
+              >
+                <ImageDown className="w-3.5 h-3.5" />
+                <span>Save Logo</span>
+              </button>
               {onDismissInstallBanner && (
                 <button
                   type="button"

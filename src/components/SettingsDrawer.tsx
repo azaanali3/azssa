@@ -6,6 +6,7 @@ import {
   Coins,
   Crown,
   Gamepad2,
+  ImageDown,
   Lock,
   LogOut,
   MessageSquareText,
@@ -21,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { PANEL_PASS_PRICES } from '../config/owner';
+import { downloadBigBazaarLogo } from '../utils/logoDownload';
 import type {
   DiscountLogEntry,
   Order,
@@ -873,6 +875,35 @@ export function SettingsDrawer({
                     className="w-4 h-4 accent-[#DC2626]"
                   />
                 </label>
+              </div>
+
+              <div className="md:col-span-2 bg-white rounded-2xl border border-gray-200 p-5 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <img
+                    src="/pwa-192x192.png"
+                    alt="Big Bazaar Luxury Shopping Logo"
+                    className="w-12 h-12 rounded-xl object-cover ring-1 ring-red-200 shadow-xs shrink-0 bg-[#9B0A16]"
+                  />
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold uppercase tracking-wider text-gray-500 block">
+                      Big Bazaar App Icon
+                    </span>
+                    <p className="text-xs text-gray-600 mt-0.5">
+                      Save the official Big Bazaar Luxury Shopping Logo PNG directly to your phone gallery or downloads.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="settings-save-logo-button"
+                  onClick={() => {
+                    void downloadBigBazaarLogo();
+                  }}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold cursor-pointer shrink-0 transition-colors"
+                >
+                  <ImageDown className="w-3.5 h-3.5" />
+                  <span>Save Logo to Gallery</span>
+                </button>
               </div>
 
               {/* Teammate Sick / Leave Report File (accessible directly to signed-in Team Mates) */}
