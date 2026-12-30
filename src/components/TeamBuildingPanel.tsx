@@ -25,6 +25,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { getPublicAppUrlInfo } from '../config/appUrl';
 import { applyImageFallback, formatPKR } from '../data/catalog';
 import {
   MAX_STRIKES,
@@ -914,7 +915,7 @@ export function TeamBuildingPanel({
                       : 'Direct Team Building Invite Link'}
                   </span>
                   <code className="text-[11px] text-[#DC2626] font-mono bg-white/80 px-1.5 py-0.5 rounded border border-red-200">
-                    ?invite=TOKEN&amp;email=...&amp;role=EMPLOYEE#team
+                    /?invite=TOKEN&amp;email=...&amp;role=EMPLOYEE
                   </code>
                 </span>
                 {lastInvitedInfo && (
@@ -1063,9 +1064,40 @@ export function TeamBuildingPanel({
                 </pre>
               </div>
             )}
-            <p className="text-[11px] text-gray-600 leading-snug">
-              <strong>Note:</strong> Browsers block silent auto-downloads and require backend email delivery (<code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">VITE_INVITE_EMAIL_ENDPOINT</code>) for real cross-inbox mail. Set <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">VITE_ORDERS_ALERTS_API_BASE</code> and <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">VITE_TEAM_INVITE_API_BASE</code> for cross-device sync (local fallback works instantly).
-            </p>
+            {(() => {
+              const urlInfo = getPublicAppUrlInfo();
+              return (
+                <p className="text-[11px] text-gray-600 leading-snug">
+                  <strong>Direct App URL:</strong>{' '}
+                  <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">
+                    {urlInfo.url}
+                  </code>{' '}
+                  (never links to Google AI Studio).{' '}
+                  {urlInfo.isAiStudioBlocked ? (
+                    <span className="text-[#991B1B] font-semibold">
+                      Set <code className="font-mono text-[10px] bg-white px-1 rounded border border-red-200">VITE_PUBLIC_APP_URL</code> to your live Vercel/Netlify/custom URL before inviting real teammates.
+                    </span>
+                  ) : (
+                    <>
+                      Override with{' '}
+                      <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">
+                        VITE_PUBLIC_APP_URL
+                      </code>{' '}
+                      when deploying to a custom domain.
+                    </>
+                  )}{' '}
+                  For automated email &amp; cross-device sync, configure{' '}
+                  <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">
+                    VITE_INVITE_EMAIL_ENDPOINT
+                  </code>{' '}
+                  and{' '}
+                  <code className="font-mono text-[10px] bg-white px-1 rounded border border-gray-200">
+                    VITE_TEAM_INVITE_API_BASE
+                  </code>
+                  .
+                </p>
+              );
+            })()}
           </div>
         </form>
       </div>

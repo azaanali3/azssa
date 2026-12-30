@@ -532,7 +532,7 @@ function MarketplaceApp() {
     if (kickedEmails.some((e) => e.trim().toLowerCase() === normalized)) return null;
     return (
       teamMembers.find(
-        (m) => m.email.toLowerCase() === normalized && m.inviteStatus !== 'declined'
+        (m) => m.email.trim().toLowerCase() === normalized && m.inviteStatus !== 'declined'
       ) || null
     );
   }, [verifiedEmail, isOwner, teamMembers, kickedEmails]);
@@ -1561,7 +1561,7 @@ function MarketplaceApp() {
       inviteToken: member.inviteToken || '',
       email: member.email,
     });
-    notify(`Welcome ${member.name}! EMPLOYEE workspace (Alerts, Orders & Address) opened.`, 'success');
+    notify(`Welcome ${member.name}! EMPLOYEE workspace (Alerts & Orders) opened.`, 'success');
   }
 
   function handleDeclineTeamInvite(member: TeamMember) {

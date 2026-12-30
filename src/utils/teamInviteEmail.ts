@@ -11,6 +11,8 @@
  *    with instant local fallback for same-browser testing.
  */
 
+import { isAiStudioUrl } from '../config/appUrl';
+
 export const INVITE_EMAIL_SUBJECT = 'You are invited to join Big Bazaar Team';
 
 export interface TeamInviteEmailPayload {
@@ -70,6 +72,9 @@ function assertNonEmptyInviteFields(payload: TeamInviteEmailPayload): {
   const inviteToken = payload.inviteToken.trim();
   const inviteUrl = payload.inviteUrl.trim();
   if (!inviteToken || !inviteUrl) return null;
+  if (isAiStudioUrl(inviteUrl) || (payload.acceptUrl && isAiStudioUrl(payload.acceptUrl))) {
+    return null;
+  }
 
   const toName = payload.toName.trim() || toEmail.split('@')[0] || 'Teammate';
   const ownerEmail = payload.ownerEmail.trim() || 'Big Bazaar Owner';
@@ -130,7 +135,7 @@ export function buildInviteEmailBody(payload: TeamInviteEmailPayload): string {
     '',
     `Direct Join Link: ${payload.inviteUrl.trim()}`,
     '',
-    'Choosing "Yes" activates your EMPLOYEE workspace (Alerts, Orders & Address only) and lets you install the Big Bazaar app.',
+    'Choosing "Yes" activates your EMPLOYEE workspace (Alerts & Orders only) and lets you install the Big Bazaar app.',
     'Choosing "No" keeps you as a regular Big Bazaar shopper (PEOPLE PERSON).',
     '— Big Bazaar Marketplace',
   ].join('\n');

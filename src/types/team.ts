@@ -1,3 +1,5 @@
+import { resolvePublicAppUrl } from '../config/appUrl';
+
 export const ORDER_SLA_MS = 5 * 60 * 1000; // 5-minute order completion timer
 
 export type OrderSLAStatus = 'active' | 'completed' | 'missed';
@@ -407,47 +409,40 @@ export function createInviteToken(seed?: string): string {
 
 /**
  * Builds a copyable Direct Invite Link pointing straight into Big Bazaar's
- * `#team` zero-delay onboarding route.
+ * live `PUBLIC_APP_URL` zero-delay onboarding route (NEVER `aistudio.google.com`).
  *
- * Security note: External platforms like Google AI Studio cannot be
- * force-redirected by third-party web apps due to browser security;
- * direct zero-delay routing works on the Big Bazaar live URL / invite link.
+ * Set `VITE_PUBLIC_APP_URL` to your deployed Vercel / Netlify / custom domain.
  */
 export function buildDirectTeamInviteUrl(
   memberOrEmail?: { email: string; inviteToken?: string } | string
 ): string {
-  const base =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}${window.location.pathname}`
-      : '';
-  if (!memberOrEmail) return `${base}#team`;
+  const base = resolvePublicAppUrl();
+  if (!memberOrEmail) return `${base}/?role=EMPLOYEE#team`;
   if (typeof memberOrEmail === 'string') {
     const clean = memberOrEmail.trim().toLowerCase();
-    return clean ? `${base}?email=${encodeURIComponent(clean)}#team` : `${base}#team`;
+    return clean
+      ? `${base}/?email=${encodeURIComponent(clean)}&role=EMPLOYEE`
+      : `${base}/?role=EMPLOYEE#team`;
   }
   const cleanEmail = memberOrEmail.email.trim().toLowerCase();
   const params = new URLSearchParams();
   if (memberOrEmail.inviteToken) params.set('invite', memberOrEmail.inviteToken);
   if (cleanEmail) params.set('email', cleanEmail);
   params.set('role', 'EMPLOYEE');
-  const qs = params.toString();
-  return qs ? `${base}?${qs}#team` : `${base}#team`;
+  return `${base}/?${params.toString()}`;
 }
 
 export function buildTeamInviteActionUrl(
   member: { email: string; inviteToken?: string },
   action: 'accept' | 'decline'
 ): string {
-  const base =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}${window.location.pathname}`
-      : '';
+  const base = resolvePublicAppUrl();
   const params = new URLSearchParams();
   if (member.inviteToken) params.set('invite', member.inviteToken);
   params.set('email', member.email.trim().toLowerCase());
   params.set('role', 'EMPLOYEE');
   params.set('action', action);
-  return `${base}?${params.toString()}#team`;
+  return `${base}/?${params.toString()}`;
 }
 
 export interface ParsedTeamRoute {
@@ -478,7 +473,8 @@ export function parseTeamRouteFromLocation(
   const isSearchTeam =
     searchParams.get('team') === '1' ||
     searchParams.get('team') === 'true' ||
-    searchParams.has('invite');
+    searchParams.has('invite') ||
+    (searchParams.get('role') || '').trim().toUpperCase() === 'EMPLOYEE';
 
   const isTeamRoute = isHashTeam || isSearchTeam;
   if (!isTeamRoute) {
@@ -786,7 +782,7 @@ export function resolveSynchronousTeamEntry(params: {
         inviteError: {
           code: 'missing_token',
           message:
-            'Enter the exact email address invited by the Owner to unlock your EMPLOYEE workspace (Alerts, Orders & Address).',
+            'Enter the exact email address invited by the Owner to unlock your EMPLOYEE workspace (Alerts & Orders).',
         },
       };
     }

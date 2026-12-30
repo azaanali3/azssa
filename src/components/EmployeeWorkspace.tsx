@@ -24,7 +24,7 @@ import {
   type TeamMember,
 } from '../types/team';
 
-export type EmployeeWorkspaceTab = 'alerts' | 'orders' | 'address';
+export type EmployeeWorkspaceTab = 'alerts' | 'orders';
 
 interface EmployeeWorkspaceProps {
   employee: TeamMember;
@@ -47,8 +47,7 @@ interface EmployeeWorkspaceProps {
  *
  * Renders ONLY:
  *  - Alerts  (`Open` -> details -> `Done`)
- *  - Orders  (assigned/active order queue)
- *  - Address (delivery/pickup address details for assigned orders)
+ *  - Orders  (assigned/active order queue with delivery details)
  *
  * Strictly hides: Settings, left Owner dock, Trace, Assign to Baba AI,
  * Baba AI, Ali AI, and customer store/cart/coins/membership controls.
@@ -217,7 +216,7 @@ export function EmployeeWorkspace({
         </div>
       )}
 
-      {/* Strict 3-Tab Navigation: ONLY Alerts, Orders, Address */}
+      {/* Strict 2-Tab Navigation: ONLY Alerts & Orders */}
       <nav
         aria-label="Employee Workspace Navigation"
         data-testid="employee-workspace-tabs"
@@ -261,20 +260,6 @@ export function EmployeeWorkspace({
             <span className="min-w-[20px] h-5 px-1.5 rounded bg-gray-100 text-gray-700 text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
               {assignments.length}
             </span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="employee-tab-address"
-            onClick={() => setActiveTab('address')}
-            className={`inline-flex items-center gap-1.5 h-11 px-4 border-b-2 text-xs sm:text-sm font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-              activeTab === 'address'
-                ? 'border-[#DC2626] text-[#DC2626]'
-                : 'border-transparent text-gray-600 hover:text-gray-900'
-            }`}
-          >
-            <MapPin className="w-4 h-4 shrink-0" />
-            <span>Address</span>
           </button>
         </div>
       </nav>
@@ -469,9 +454,56 @@ export function EmployeeWorkspace({
                           {a.buyerName} · {a.itemCount} item{a.itemCount === 1 ? '' : 's'}
                           {a.buyerCity ? ` · ${a.buyerCity}` : ''}
                         </p>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-500 pt-0.5">
+                          <span className="inline-flex items-center gap-1 min-w-0">
+                            <MapPin className="w-3 h-3 text-[#DC2626] shrink-0" />
+                            <span className="truncate">
+                              {fullOrder?.shippingAddress || a.buyerAddress || 'Address on file'}
+                              {fullOrder?.shippingCity || a.buyerCity
+                                ? `, ${fullOrder?.shippingCity || a.buyerCity}`
+                                : ''}
+                            </span>
+                          </span>
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <Phone className="w-3 h-3 shrink-0" />
+                            <span>{fullOrder?.shippingPhone || a.buyerPhone || 'Not provided'}</span>
+                          </span>
+                          {Boolean(fullOrder?.whatsappConfirmed ?? a.whatsappConfirmed) && (
+                            <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                              <MessageCircle className="w-3 h-3 shrink-0" />
+                              <span>WhatsApp Verified</span>
+                            </span>
+                          )}
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const street =
+                              fullOrder?.shippingAddress || a.buyerAddress || 'Address not provided';
+                            const city = fullOrder?.shippingCity || a.buyerCity || 'Pakistan';
+                            const phone = fullOrder?.shippingPhone || a.buyerPhone || 'Not provided';
+                            handleCopyAddress(
+                              a.id,
+                              `Order: ${a.orderNumber}\nCustomer: ${a.buyerName}\nPhone: ${phone}\nAddress: ${street}, ${city}`
+                            );
+                          }}
+                          className="inline-flex items-center gap-1 h-9 px-3 rounded-lg border border-gray-200 bg-[#FAFAFA] hover:bg-gray-100 text-xs font-bold text-gray-800 cursor-pointer"
+                        >
+                          {copiedId === a.id ? (
+                            <>
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
                         <button
                           type="button"
                           onClick={() => onOpenOrder(a)}
@@ -492,132 +524,6 @@ export function EmployeeWorkspace({
                         )}
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* TAB 3: ADDRESS (delivery/pickup address details for orders) */}
-        {activeTab === 'address' && (
-          <section data-testid="employee-panel-address" className="space-y-3">
-            <div>
-              <h1 className="font-display text-lg sm:text-xl font-extrabold text-[#111827]">
-                Address ({assignments.length})
-              </h1>
-              <p className="text-xs text-gray-500">
-                Delivery &amp; pickup address details for your assigned orders.
-              </p>
-            </div>
-
-            {assignments.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-gray-200 p-10 text-center space-y-2">
-                <MapPin className="w-8 h-8 text-gray-300 mx-auto" />
-                <p className="font-display text-base font-bold text-gray-900">
-                  No delivery addresses yet
-                </p>
-                <p className="text-xs text-gray-500">
-                  Customer addresses will appear here as soon as orders are assigned to you.
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {assignments.map((a) => {
-                  const fullOrder = ordersById.get(a.orderId);
-                  const street = fullOrder?.shippingAddress || a.buyerAddress || 'Address not provided';
-                  const city = fullOrder?.shippingCity || a.buyerCity || 'Pakistan';
-                  const postal = fullOrder?.shippingPostal || '';
-                  const phone = fullOrder?.shippingPhone || a.buyerPhone || 'Not provided';
-                  const whatsapp = fullOrder?.whatsappNumber || a.buyerWhatsapp || '';
-                  const waConfirmed = Boolean(fullOrder?.whatsappConfirmed ?? a.whatsappConfirmed);
-                  const copyText = [
-                    `Order: ${a.orderNumber}`,
-                    `Customer: ${a.buyerName}`,
-                    `Phone: ${phone}`,
-                    `Address: ${street}`,
-                    `City: ${city}${postal ? ` (${postal})` : ''}`,
-                  ].join('\n');
-
-                  return (
-                    <article
-                      key={a.id}
-                      data-testid={`employee-address-card-${a.orderNumber}`}
-                      className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 flex flex-col justify-between"
-                    >
-                      <div className="space-y-2.5">
-                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-gray-100">
-                          <div className="flex items-center gap-2">
-                            <span className="font-display text-sm font-extrabold text-gray-900 tabular-nums">
-                              {a.orderNumber}
-                            </span>
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase ${
-                                a.status === 'completed'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : 'bg-red-50 text-[#DC2626]'
-                              }`}
-                            >
-                              {a.status === 'completed' ? 'Delivered / Done' : 'Pending Delivery'}
-                            </span>
-                          </div>
-                          <span className="text-xs font-bold text-[#DC2626] tabular-nums">
-                            {formatPKR(a.total)}
-                          </span>
-                        </div>
-
-                        <div className="space-y-1.5 text-xs text-gray-700">
-                          <p className="font-bold text-gray-900 text-sm">{a.buyerName}</p>
-                          <p className="flex items-start gap-2">
-                            <MapPin className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
-                            <span className="leading-relaxed">
-                              {street}, <strong>{city}</strong>
-                              {postal ? ` — ${postal}` : ''}
-                            </span>
-                          </p>
-                          <p className="flex items-center gap-2">
-                            <Phone className="w-3.5 h-3.5 text-gray-500 shrink-0" />
-                            <span className="font-semibold tabular-nums">{phone}</span>
-                          </p>
-                          {waConfirmed && (
-                            <p className="flex items-center gap-2 text-emerald-700 font-semibold">
-                              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                              <span>
-                                WhatsApp Confirmed{whatsapp ? `: ${whatsapp}` : ''}
-                              </span>
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => handleCopyAddress(a.id, copyText)}
-                          className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-[#111827] hover:bg-gray-800 text-white text-xs font-bold cursor-pointer"
-                        >
-                          {copiedId === a.id ? (
-                            <>
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Copied!</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3.5 h-3.5" />
-                              <span>Copy Address</span>
-                            </>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onOpenOrder(a)}
-                          className="inline-flex items-center justify-center gap-1 h-9 px-3.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-900 text-xs font-bold cursor-pointer"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          <span>Open</span>
-                        </button>
-                      </div>
-                    </article>
                   );
                 })}
               </div>
