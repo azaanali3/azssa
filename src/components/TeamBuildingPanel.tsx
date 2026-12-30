@@ -915,12 +915,12 @@ export function TeamBuildingPanel({
                       : 'Direct Team Building Invite Link'}
                   </span>
                   <code className="text-[11px] text-[#DC2626] font-mono bg-white/80 px-1.5 py-0.5 rounded border border-red-200">
-                    /?invite=TOKEN&amp;email=...&amp;role=EMPLOYEE
+                    /?invite_email=...&amp;role=employee
                   </code>
                 </span>
                 {lastInvitedInfo && (
                   <span className="text-[11px] text-red-800 block mt-0.5">
-                    Includes clickable <strong>Yes</strong> (activates <strong>EMPLOYEE</strong> + install prompt) &amp; <strong>No</strong> (keeps <strong>PEOPLE PERSON</strong>) options.
+                    Includes clickable <strong>Yes</strong> (opens <strong>Accept Invite &amp; Install Big Bazaar</strong> -&gt; <strong>EMPLOYEE</strong>) &amp; <strong>No</strong> (keeps <strong>PEOPLE PERSON</strong>) options.
                   </span>
                 )}
                 <span

@@ -43,7 +43,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests: network-first with cached app shell fallback
+  // Navigation requests: network-first with cached app shell fallback (including 404 -> /index.html)
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -51,6 +51,10 @@ self.addEventListener('fetch', (event) => {
           if (response && response.ok) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
+            return response;
+          }
+          if (response && response.status === 404) {
+            return caches.match('/index.html').then((cached) => cached || response);
           }
           return response;
         })

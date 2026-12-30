@@ -19,6 +19,7 @@ import {
   MEMBERSHIP_COIN_COST,
   type MembershipState,
 } from './components/MembershipCard';
+import { AcceptInviteInstallScreen } from './components/AcceptInviteInstallScreen';
 import { EmployeeWorkspace } from './components/EmployeeWorkspace';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProductCard } from './components/ProductCard';
@@ -53,6 +54,16 @@ import {
 import { stopSpeechSafe } from './utils/speech';
 import { flushStorageWrites, scheduleStorageWrite } from './utils/storage';
 import { acceptTeamInviteViaApi, declineTeamInviteViaApi } from './utils/teamInviteEmail';
+import {
+  clearPendingEmployeeInvite,
+  createTeamMemberFromInvite,
+  isStandalonePwa,
+  normalizeInviteEmail,
+  readPendingEmployeeInvite,
+  resolveStrictAppRole,
+  savePendingEmployeeInvite,
+  type PendingEmployeeInvite,
+} from './utils/pendingEmployeeInvite';
 
 const CartCheckoutDrawer = lazy(() =>
   import('./components/CartCheckoutDrawer').then((m) => ({ default: m.CartCheckoutDrawer }))
@@ -262,13 +273,21 @@ function MarketplaceApp() {
       null,
       LEGACY_KEYS.verifiedEmail
     );
+    const bootPendingInvite = readPendingEmployeeInvite();
+    const bootStandalone = isStandalonePwa();
     const resolution = resolveSynchronousTeamEntry({
       storedEmail: bootStoredEmail,
       teamMembers: bootTeamRaw,
       teamInvites: bootInvitesRaw,
       kickedEmails: bootKicked,
       ownerEmail: OWNER_EMAIL,
+      pendingInvite: bootPendingInvite,
+      isStandalone: bootStandalone,
     });
+
+    if (resolution.shouldSavePendingInvite && resolution.pendingInstallInvite) {
+      savePendingEmployeeInvite(resolution.pendingInstallInvite);
+    }
 
     let bootTeam = bootTeamRaw;
     let bootInvites = bootInvitesRaw;
@@ -315,6 +334,26 @@ function MarketplaceApp() {
             }
           : inv
       );
+    }
+
+    // Materialize a joined TeamMember on frame 1 when an accepted invite came
+    // from a cross-device `?invite_email=...&role=employee` link or standalone relaunch.
+    if (
+      resolution.pendingInstallInvite?.status === 'accepted' &&
+      !isOwnerEmail(resolution.pendingInstallInvite.email) &&
+      !bootKicked.some(
+        (e) => normalizeInviteEmail(e) === normalizeInviteEmail(resolution.pendingInstallInvite?.email)
+      )
+    ) {
+      const acceptedInv = resolution.pendingInstallInvite;
+      const acceptedEmail = normalizeInviteEmail(acceptedInv.email);
+      const existingMatch = bootTeam.find(
+        (m) => normalizeInviteEmail(m.email) === acceptedEmail
+      );
+      const materialized = createTeamMemberFromInvite(acceptedInv, existingMatch);
+      bootTeam = existingMatch
+        ? bootTeam.map((m) => (m.id === existingMatch.id ? materialized : m))
+        : [materialized, ...bootTeam];
     }
 
     initialTeamBootstrapRef.current = {
@@ -464,10 +503,26 @@ function MarketplaceApp() {
   const [pendingDecisionInvite, setPendingDecisionInvite] = useState<TeamMember | null>(
     () => initialBoot.resolution.pendingDecisionInvite
   );
+  const [pendingInstallInvite, setPendingInstallInvite] = useState<PendingEmployeeInvite | null>(
+    () =>
+      initialBoot.resolution.pendingInstallInvite?.status === 'pending_install'
+        ? initialBoot.resolution.pendingInstallInvite
+        : null
+  );
   const [inviteError, setInviteError] = useState<TeamInviteError | null>(
     () => initialBoot.resolution.inviteError
   );
-  const pwaInstall = usePWAInstall();
+  const promotePendingInviteRef = useRef<
+    ((invite: PendingEmployeeInvite, source: 'install' | 'button') => void) | null
+  >(null);
+  const pwaInstall = usePWAInstall({
+    onInstalled: () => {
+      const latest = readPendingEmployeeInvite();
+      if (latest && latest.status === 'pending_install') {
+        promotePendingInviteRef.current?.(latest, 'install');
+      }
+    },
+  });
   const [showPostJoinInstallBanner, setShowPostJoinInstallBanner] = useState(false);
   const [selectedCoinPack, setSelectedCoinPack] = useState<CoinPack | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
@@ -525,9 +580,22 @@ function MarketplaceApp() {
   const membershipOwned = isOwner || membership.active;
   const effectiveMembershipActive = membershipOwned && membershipModeActive;
 
+  // Strict role resolution (OWNER > EMPLOYEE > PEOPLE PERSON)
+  const resolvedAppRole = useMemo(
+    () =>
+      resolveStrictAppRole({
+        email: verifiedEmail,
+        ownerEmail: OWNER_EMAIL,
+        pendingInvite: pendingInstallInvite || readPendingEmployeeInvite(),
+        teamMembers,
+        kickedEmails,
+      }),
+    [verifiedEmail, pendingInstallInvite, teamMembers, kickedEmails]
+  );
+
   // Recognized Team Mate (non-owner, non-kicked, non-declined verified email inside Owner's roster)
   const currentTeamMate = useMemo(() => {
-    if (!verifiedEmail || isOwner) return null;
+    if (!verifiedEmail || isOwner || resolvedAppRole !== 'EMPLOYEE') return null;
     const normalized = verifiedEmail.trim().toLowerCase();
     if (kickedEmails.some((e) => e.trim().toLowerCase() === normalized)) return null;
     return (
@@ -535,7 +603,7 @@ function MarketplaceApp() {
         (m) => m.email.trim().toLowerCase() === normalized && m.inviteStatus !== 'declined'
       ) || null
     );
-  }, [verifiedEmail, isOwner, teamMembers, kickedEmails]);
+  }, [verifiedEmail, isOwner, resolvedAppRole, teamMembers, kickedEmails]);
 
   // Targeted notifications: Owner sees all; Teammate sees only their own assigned orders
   const visibleAssignments = useMemo(() => {
@@ -764,10 +832,67 @@ function MarketplaceApp() {
     aliMetrics,
   ]);
 
-  // Live #team?email=...&invite=... hash routing inside the Big Bazaar app URL
+  // Promote a pending employee invite into an active EMPLOYEE session (called on
+  // `appinstalled`, standalone launch, or clicking "Accept & Enter EMPLOYEE Workspace").
+  const promotePendingInviteToEmployee = useCallback(
+    (inviteToPromote: PendingEmployeeInvite, source: 'install' | 'button') => {
+      const cleanEmail = normalizeInviteEmail(inviteToPromote.email);
+      if (!cleanEmail || isOwnerEmail(cleanEmail)) return;
+      if (kickedEmails.some((e) => normalizeInviteEmail(e) === cleanEmail)) {
+        setInviteError({
+          code: 'kicked',
+          message: `Access for ${cleanEmail} has been revoked by the Big Bazaar Owner.`,
+          attemptedEmail: cleanEmail,
+        });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const accepted: PendingEmployeeInvite = {
+        ...inviteToPromote,
+        email: cleanEmail,
+        role: 'employee',
+        status: 'accepted',
+        acceptedAt: inviteToPromote.acceptedAt || nowIso,
+        installedAt: source === 'install' ? nowIso : inviteToPromote.installedAt,
+      };
+      savePendingEmployeeInvite(accepted);
+
+      setTeamMembers((prev) => {
+        const existing = prev.find((m) => normalizeInviteEmail(m.email) === cleanEmail);
+        const materialized = createTeamMemberFromInvite(accepted, existing);
+        return existing
+          ? prev.map((m) => (m.id === existing.id ? materialized : m))
+          : [materialized, ...prev];
+      });
+      setTeamInvites((prev) =>
+        prev.map((inv) =>
+          normalizeInviteEmail(inv.email) === cleanEmail
+            ? { ...inv, status: 'joined', joinedAt: inv.joinedAt || nowIso, declinedAt: undefined }
+            : inv
+        )
+      );
+      setVerifiedEmail(cleanEmail);
+      setPendingInstallInvite(null);
+      setPendingDecisionInvite(null);
+      setInviteError(null);
+      setSettingsOpen(false);
+      setNotificationsOpen(false);
+      void acceptTeamInviteViaApi({
+        inviteToken: accepted.inviteToken || '',
+        email: cleanEmail,
+      });
+      notify('EMPLOYEE workspace (Alerts, Orders & Address) opened.', 'success');
+    },
+    [kickedEmails]
+  );
+
+  useEffect(() => {
+    promotePendingInviteRef.current = promotePendingInviteToEmployee;
+  }, [promotePendingInviteToEmployee]);
+
+  // Live #team / ?invite_email=...&role=employee routing inside the Big Bazaar app URL
   // (initial frame-1 routing already happened synchronously before first render).
-  // Note: External platforms like Google AI Studio cannot be force-redirected by
-  // third-party web apps due to browser security; direct routing applies on Big Bazaar's URL.
   useEffect(() => {
     function handleTeamHashChange() {
       const resolved = resolveSynchronousTeamEntry({
@@ -776,10 +901,16 @@ function MarketplaceApp() {
         teamInvites,
         kickedEmails,
         ownerEmail: OWNER_EMAIL,
+        pendingInvite: readPendingEmployeeInvite(),
+        isStandalone: isStandalonePwa(),
       });
       if (!resolved.isTeamRoute) return;
+      if (resolved.shouldSavePendingInvite && resolved.pendingInstallInvite) {
+        savePendingEmployeeInvite(resolved.pendingInstallInvite);
+      }
       if (resolved.inviteError) {
         setPendingDecisionInvite(null);
+        setPendingInstallInvite(null);
         setInviteError(resolved.inviteError);
         return;
       }
@@ -787,6 +918,19 @@ function MarketplaceApp() {
       if (resolved.shouldAutoOpenOwnerTeam) {
         setSettingsTab('team');
         setSettingsOpen(true);
+      } else if (resolved.pendingInstallInvite?.status === 'pending_install') {
+        setPendingDecisionInvite(null);
+        setPendingInstallInvite(resolved.pendingInstallInvite);
+      } else if (resolved.pendingInstallInvite?.status === 'accepted') {
+        promotePendingInviteToEmployee(
+          resolved.pendingInstallInvite,
+          isStandalonePwa() ? 'install' : 'button'
+        );
+      } else if (resolved.pendingInstallInvite?.status === 'declined') {
+        setPendingInstallInvite(null);
+        setPendingDecisionInvite(null);
+        setNotificationsOpen(false);
+        notify('Invitation declined. Continuing as PEOPLE PERSON.', 'info');
       } else if (resolved.shouldMarkDeclined && resolved.declinedMemberId) {
         const declinedIso = new Date().toISOString();
         const targetId = resolved.declinedMemberId;
@@ -801,6 +945,7 @@ function MarketplaceApp() {
           )
         );
         setPendingDecisionInvite(null);
+        setPendingInstallInvite(null);
         setNotificationsOpen(false);
         if (resolved.effectiveEmail !== verifiedEmail) {
           setVerifiedEmail(resolved.effectiveEmail);
@@ -810,6 +955,7 @@ function MarketplaceApp() {
         setPendingDecisionInvite(resolved.pendingDecisionInvite);
       } else if (resolved.matchedTeammate && resolved.shouldAutoOpenEmployeeAlerts) {
         setPendingDecisionInvite(null);
+        setPendingInstallInvite(null);
         if (resolved.resolvedFromInviteLink && resolved.effectiveEmail) {
           setVerifiedEmail(resolved.effectiveEmail);
         }
@@ -837,7 +983,7 @@ function MarketplaceApp() {
     }
     window.addEventListener('hashchange', handleTeamHashChange);
     return () => window.removeEventListener('hashchange', handleTeamHashChange);
-  }, [verifiedEmail, teamMembers, teamInvites, kickedEmails]);
+  }, [verifiedEmail, teamMembers, teamInvites, kickedEmails, promotePendingInviteToEmployee]);
 
   // Live shared Owner-First AlertsQueueAdapter sync (BroadcastChannel + storage event + optional remote API).
   // Incoming customer orders ALWAYS notify Owner Alerts first, then route via Owner's `Next` dispatch.
@@ -1538,6 +1684,14 @@ function MarketplaceApp() {
 
     const joinedIso = new Date().toISOString();
     const targetEmail = member.email.trim().toLowerCase();
+    savePendingEmployeeInvite({
+      email: targetEmail,
+      role: 'employee',
+      status: 'accepted',
+      inviteToken: member.inviteToken,
+      savedAt: joinedIso,
+      acceptedAt: joinedIso,
+    });
     setTeamMembers((prev) =>
       prev.map((m) =>
         m.id === member.id
@@ -1552,21 +1706,29 @@ function MarketplaceApp() {
           : inv
       )
     );
-    setVerifiedEmail(member.email);
+    setVerifiedEmail(targetEmail);
     setPendingDecisionInvite(null);
+    setPendingInstallInvite(null);
     setInviteError(null);
     setSettingsOpen(false);
     setNotificationsOpen(false);
     void acceptTeamInviteViaApi({
       inviteToken: member.inviteToken || '',
-      email: member.email,
+      email: targetEmail,
     });
-    notify(`Welcome ${member.name}! EMPLOYEE workspace (Alerts & Orders) opened.`, 'success');
+    notify(`Welcome ${member.name}! EMPLOYEE workspace (Alerts, Orders & Address) opened.`, 'success');
   }
 
   function handleDeclineTeamInvite(member: TeamMember) {
     const declinedIso = new Date().toISOString();
     const targetEmail = member.email.trim().toLowerCase();
+    savePendingEmployeeInvite({
+      email: targetEmail,
+      role: 'employee',
+      status: 'declined',
+      inviteToken: member.inviteToken,
+      savedAt: declinedIso,
+    });
     setTeamMembers((prev) =>
       prev.map((m) =>
         m.id === member.id ? { ...m, inviteStatus: 'declined', declinedAt: declinedIso } : m
@@ -1583,11 +1745,12 @@ function MarketplaceApp() {
       setVerifiedEmail(null);
     }
     setPendingDecisionInvite(null);
+    setPendingInstallInvite(null);
     setInviteError(null);
     setNotificationsOpen(false);
     void declineTeamInviteViaApi({
       inviteToken: member.inviteToken || '',
-      email: member.email,
+      email: targetEmail,
     });
     notify('Invitation declined. You remain a PEOPLE PERSON shopper.', 'info');
   }
@@ -2947,6 +3110,42 @@ function MarketplaceApp() {
     ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-2.5'
     : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4';
 
+  // STEP 1 & 2 OF ZERO-404 EMPLOYEE INVITE FLOW:
+  // Whenever an invited email lands on `/?invite_email=<ENCODED>&role=employee`,
+  // show "Accept Invite & Install Big Bazaar" instead of 404 or storefront.
+  if (
+    pendingInstallInvite &&
+    pendingInstallInvite.status === 'pending_install' &&
+    !isOwner &&
+    !currentTeamMate
+  ) {
+    return (
+      <>
+        <AcceptInviteInstallScreen
+          invite={pendingInstallInvite}
+          isInstallable={pwaInstall.isInstallable}
+          isInstalled={pwaInstall.isInstalled}
+          isIOS={pwaInstall.isIOS}
+          onInstallApp={pwaInstall.install}
+          onActivateEmployee={() =>
+            promotePendingInviteToEmployee(pendingInstallInvite, 'button')
+          }
+          onDecline={() => {
+            savePendingEmployeeInvite({
+              ...pendingInstallInvite,
+              status: 'declined',
+            });
+            setPendingInstallInvite(null);
+            handleClearInviteError();
+            notify('Invitation declined. Continuing as PEOPLE PERSON.', 'info');
+          }}
+        />
+        <OfflineIndicator />
+        <Toast toast={toast} onDismiss={() => setToast(null)} />
+      </>
+    );
+  }
+
   // STRICT EMPLOYEE WORKSPACE:
   // For non-Owner EMPLOYEES, render ONLY Alerts, Orders, and Address.
   // Hide Settings, Owner Left Dock, Trace, Baba AI, Ali AI, and storefront/cart/membership controls.
@@ -2968,6 +3167,8 @@ function MarketplaceApp() {
           onOpenOrder={(assignment) => handleOpenOrderAssignment(assignment.id, 'details')}
           onMarkDone={handleMarkOrderDone}
           onSignOut={() => {
+            clearPendingEmployeeInvite();
+            setPendingInstallInvite(null);
             setVerifiedEmail(null);
             setOpenOrderAssignmentId(null);
             setNotificationsOpen(false);

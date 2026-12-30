@@ -135,7 +135,7 @@ export function buildInviteEmailBody(payload: TeamInviteEmailPayload): string {
     '',
     `Direct Join Link: ${payload.inviteUrl.trim()}`,
     '',
-    'Choosing "Yes" activates your EMPLOYEE workspace (Alerts & Orders only) and lets you install the Big Bazaar app.',
+    'Choosing "Yes" opens "Accept Invite & Install Big Bazaar" (no 404), installs the app, and activates your EMPLOYEE workspace (Alerts, Orders & Address only).',
     'Choosing "No" keeps you as a regular Big Bazaar shopper (PEOPLE PERSON).',
     '— Big Bazaar Marketplace',
   ].join('\n');

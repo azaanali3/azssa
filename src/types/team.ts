@@ -1,4 +1,5 @@
 import { resolvePublicAppUrl } from '../config/appUrl';
+import type { PendingEmployeeInvite } from '../utils/pendingEmployeeInvite';
 
 export const ORDER_SLA_MS = 5 * 60 * 1000; // 5-minute order completion timer
 
@@ -408,28 +409,22 @@ export function createInviteToken(seed?: string): string {
 }
 
 /**
- * Builds a copyable Direct Invite Link pointing straight into Big Bazaar's
- * live `PUBLIC_APP_URL` zero-delay onboarding route (NEVER `aistudio.google.com`).
+ * Builds the live root invite URL pointing straight to Big Bazaar:
+ *   https://<APP_DOMAIN>/?invite_email=<ENCODED_EMAIL>&role=employee
  *
- * Set `VITE_PUBLIC_APP_URL` to your deployed Vercel / Netlify / custom domain.
+ * Set `VITE_PUBLIC_APP_URL` to your deployed Vercel / Netlify / custom domain
+ * (never links to `aistudio.google.com`).
  */
 export function buildDirectTeamInviteUrl(
   memberOrEmail?: { email: string; inviteToken?: string } | string
 ): string {
   const base = resolvePublicAppUrl();
-  if (!memberOrEmail) return `${base}/?role=EMPLOYEE#team`;
-  if (typeof memberOrEmail === 'string') {
-    const clean = memberOrEmail.trim().toLowerCase();
-    return clean
-      ? `${base}/?email=${encodeURIComponent(clean)}&role=EMPLOYEE`
-      : `${base}/?role=EMPLOYEE#team`;
-  }
-  const cleanEmail = memberOrEmail.email.trim().toLowerCase();
-  const params = new URLSearchParams();
-  if (memberOrEmail.inviteToken) params.set('invite', memberOrEmail.inviteToken);
-  if (cleanEmail) params.set('email', cleanEmail);
-  params.set('role', 'EMPLOYEE');
-  return `${base}/?${params.toString()}`;
+  if (!memberOrEmail) return `${base}/?role=employee`;
+  const rawEmail =
+    typeof memberOrEmail === 'string' ? memberOrEmail : memberOrEmail.email;
+  const cleanEmail = rawEmail.trim().toLowerCase();
+  if (!cleanEmail) return `${base}/?role=employee`;
+  return `${base}/?invite_email=${encodeURIComponent(cleanEmail)}&role=employee`;
 }
 
 export function buildTeamInviteActionUrl(
@@ -437,12 +432,13 @@ export function buildTeamInviteActionUrl(
   action: 'accept' | 'decline'
 ): string {
   const base = resolvePublicAppUrl();
-  const params = new URLSearchParams();
-  if (member.inviteToken) params.set('invite', member.inviteToken);
-  params.set('email', member.email.trim().toLowerCase());
-  params.set('role', 'EMPLOYEE');
-  params.set('action', action);
-  return `${base}/?${params.toString()}`;
+  const cleanEmail = member.email.trim().toLowerCase();
+  if (action === 'accept') {
+    // Clean root URL — clicking "Yes" in Gmail opens Big Bazaar's
+    // "Accept Invite & Install Big Bazaar" screen and never 404s.
+    return `${base}/?invite_email=${encodeURIComponent(cleanEmail)}&role=employee`;
+  }
+  return `${base}/?invite_email=${encodeURIComponent(cleanEmail)}&role=employee&action=decline`;
 }
 
 export interface ParsedTeamRoute {
@@ -474,14 +470,23 @@ export function parseTeamRouteFromLocation(
     searchParams.get('team') === '1' ||
     searchParams.get('team') === 'true' ||
     searchParams.has('invite') ||
-    (searchParams.get('role') || '').trim().toUpperCase() === 'EMPLOYEE';
+    searchParams.has('invite_email') ||
+    (searchParams.get('role') || '').trim().toLowerCase() === 'employee';
 
   const isTeamRoute = isHashTeam || isSearchTeam;
   if (!isTeamRoute) {
     return { isTeamRoute: false, email: null, inviteToken: null, action: null };
   }
 
-  const rawEmail = (hashParams.get('email') || searchParams.get('email') || '').trim().toLowerCase();
+  const rawEmail = (
+    searchParams.get('invite_email') ||
+    hashParams.get('invite_email') ||
+    hashParams.get('email') ||
+    searchParams.get('email') ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
   const rawInvite = (hashParams.get('invite') || searchParams.get('invite') || '').trim();
   const rawAction = (hashParams.get('action') || searchParams.get('action') || '').trim().toLowerCase();
   const action: 'accept' | 'decline' | null =
@@ -523,15 +528,18 @@ export interface SyncTeamEntryResolution {
   declinedMemberId: string | null;
   matchedInviteToken: string | null;
   inviteError: TeamInviteError | null;
+  /** Captured/active pending employee invite (survives across PWA install) */
+  pendingInstallInvite: PendingEmployeeInvite | null;
+  /** True when the pending invite should be persisted to localStorage immediately */
+  shouldSavePendingInvite: boolean;
 }
 
 /**
- * Pure synchronous resolver executed BEFORE the first React render so matched
- * teammates land directly in the EMPLOYEE view (or instant OK / No thanks
- * confirmation modal) on frame 1 with zero splash screen or delay.
- *
- * Security invariant: URL query/hash parameters can NEVER grant OWNER access;
- * only a real stored Owner email matches `ownerEmail`.
+ * Pure synchronous resolver executed BEFORE the first React render so:
+ *  - `OWNER_EMAIL` -> OWNER
+ *  - `?invite_email=<ENCODED>&role=employee` -> captures `pending_install` invite
+ *    and shows "Accept Invite & Install Big Bazaar" (NEVER 404 / Not Found!)
+ *  - accepted invite or standalone launch with saved invite -> EMPLOYEE workspace
  */
 export function resolveSynchronousTeamEntry(params: {
   storedEmail: string | null;
@@ -539,6 +547,8 @@ export function resolveSynchronousTeamEntry(params: {
   teamInvites?: TeamInviteRecord[];
   kickedEmails: string[];
   ownerEmail: string;
+  pendingInvite?: PendingEmployeeInvite | null;
+  isStandalone?: boolean;
   location?: Pick<Location, 'hash' | 'search'>;
 }): SyncTeamEntryResolution {
   const {
@@ -547,6 +557,8 @@ export function resolveSynchronousTeamEntry(params: {
     teamInvites = [],
     kickedEmails,
     ownerEmail,
+    pendingInvite = null,
+    isStandalone = false,
     location,
   } = params;
   const ownerNorm = ownerEmail.trim().toLowerCase();
@@ -561,6 +573,8 @@ export function resolveSynchronousTeamEntry(params: {
     declinedMemberId: null as string | null,
     matchedInviteToken: null as string | null,
     inviteError: null as TeamInviteError | null,
+    pendingInstallInvite: null as PendingEmployeeInvite | null,
+    shouldSavePendingInvite: false,
   };
 
   // 1. Preserve verified Owner session — never downgrade or escalate via URL
@@ -704,11 +718,25 @@ export function resolveSynchronousTeamEntry(params: {
           shouldMarkDeclined: true,
           declinedMemberId: matchedByInvite.id,
           matchedInviteToken: matchedToken,
+          pendingInstallInvite: {
+            email: matchedByInvite.email.trim().toLowerCase(),
+            role: 'employee',
+            status: 'declined',
+            inviteToken: matchedToken || undefined,
+            savedAt: new Date().toISOString(),
+          },
+          shouldSavePendingInvite: true,
         };
       }
 
-      // Explicit "OK" link from Gmail OR already accepted -> activate EMPLOYEE instantly
-      if (route.action === 'accept' || matchedByInvite.inviteStatus === 'joined') {
+      // Already joined OR already installed standalone PWA -> activate EMPLOYEE immediately
+      if (
+        matchedByInvite.inviteStatus === 'joined' ||
+        (pendingInvite &&
+          pendingInvite.email.trim().toLowerCase() === matchedByInvite.email.trim().toLowerCase() &&
+          pendingInvite.status === 'accepted') ||
+        isStandalone
+      ) {
         return {
           ...empty,
           effectiveEmail: matchedByInvite.email,
@@ -720,28 +748,118 @@ export function resolveSynchronousTeamEntry(params: {
           resolvedFromInviteLink: true,
           shouldMarkJoined: matchedByInvite.inviteStatus !== 'joined',
           matchedInviteToken: matchedToken,
+          pendingInstallInvite: {
+            email: matchedByInvite.email.trim().toLowerCase(),
+            role: 'employee',
+            status: 'accepted',
+            inviteToken: matchedToken || undefined,
+            savedAt: pendingInvite?.savedAt || new Date().toISOString(),
+            acceptedAt: pendingInvite?.acceptedAt || new Date().toISOString(),
+            installedAt: isStandalone ? new Date().toISOString() : pendingInvite?.installedAt,
+          },
+          shouldSavePendingInvite: true,
         };
       }
 
-      // No explicit action yet -> show instant zero-delay OK / No thanks modal
+      // Show "Accept Invite & Install Big Bazaar" screen first (Step 1 & 2)
       return {
         ...empty,
         effectiveEmail: storedEmail,
         matchedTeammate: null,
-        pendingDecisionInvite: matchedByInvite,
+        pendingDecisionInvite: null,
         isTeamRoute: true,
         isKickedAttempt: false,
         shouldAutoOpenEmployeeAlerts: false,
         shouldAutoOpenOwnerTeam: false,
         resolvedFromInviteLink: true,
         matchedInviteToken: matchedToken,
+        pendingInstallInvite: {
+          email: matchedByInvite.email.trim().toLowerCase(),
+          role: 'employee',
+          status: 'pending_install',
+          inviteToken: matchedToken || undefined,
+          savedAt: new Date().toISOString(),
+        },
+        shouldSavePendingInvite: true,
       };
     }
 
-    // Never silently fail on an invalid or unmatched invite link — return a clear error
-    const emailExists = route.email
-      ? teamMembers.some((m) => m.email.trim().toLowerCase() === route.email)
-      : false;
+    // Cross-device Gmail invite click (`?invite_email=<EMAIL>&role=employee`):
+    // NEVER show 404 / "Not Found"! Capture `{ email, role: 'employee', status: 'pending_install' }`
+    // right in localStorage and show "Accept Invite & Install Big Bazaar".
+    if (route.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(route.email)) {
+      if (route.action === 'decline') {
+        return {
+          ...empty,
+          effectiveEmail: storedEmail,
+          matchedTeammate: null,
+          isTeamRoute: true,
+          isKickedAttempt: false,
+          shouldAutoOpenEmployeeAlerts: false,
+          shouldAutoOpenOwnerTeam: false,
+          resolvedFromInviteLink: true,
+          pendingInstallInvite: {
+            email: route.email,
+            role: 'employee',
+            status: 'declined',
+            inviteToken: route.inviteToken || undefined,
+            savedAt: new Date().toISOString(),
+          },
+          shouldSavePendingInvite: true,
+        };
+      }
+
+      const matchesAcceptedPending = Boolean(
+        pendingInvite &&
+          pendingInvite.email.trim().toLowerCase() === route.email &&
+          pendingInvite.status === 'accepted'
+      );
+
+      if (matchesAcceptedPending || isStandalone) {
+        const acceptedInvite: PendingEmployeeInvite = {
+          email: route.email,
+          role: 'employee',
+          status: 'accepted',
+          inviteToken: route.inviteToken || pendingInvite?.inviteToken || undefined,
+          savedAt: pendingInvite?.savedAt || new Date().toISOString(),
+          acceptedAt: pendingInvite?.acceptedAt || new Date().toISOString(),
+          installedAt: isStandalone ? new Date().toISOString() : pendingInvite?.installedAt,
+        };
+        return {
+          ...empty,
+          effectiveEmail: route.email,
+          matchedTeammate: null,
+          isTeamRoute: true,
+          isKickedAttempt: false,
+          shouldAutoOpenEmployeeAlerts: true,
+          shouldAutoOpenOwnerTeam: false,
+          resolvedFromInviteLink: true,
+          pendingInstallInvite: acceptedInvite,
+          shouldSavePendingInvite: true,
+        };
+      }
+
+      const capturedInvite: PendingEmployeeInvite = {
+        email: route.email,
+        role: 'employee',
+        status: 'pending_install',
+        inviteToken: route.inviteToken || undefined,
+        savedAt: new Date().toISOString(),
+      };
+      return {
+        ...empty,
+        effectiveEmail: storedEmail,
+        matchedTeammate: null,
+        isTeamRoute: true,
+        isKickedAttempt: false,
+        shouldAutoOpenEmployeeAlerts: false,
+        shouldAutoOpenOwnerTeam: false,
+        resolvedFromInviteLink: true,
+        pendingInstallInvite: capturedInvite,
+        shouldSavePendingInvite: true,
+      };
+    }
+
     return {
       ...empty,
       effectiveEmail: storedEmail,
@@ -752,18 +870,52 @@ export function resolveSynchronousTeamEntry(params: {
       shouldAutoOpenOwnerTeam: false,
       resolvedFromInviteLink: false,
       inviteError: {
-        code: emailExists ? 'invalid_token' : 'not_found',
-        message: emailExists
-          ? 'The invite token in this link is invalid or outdated. Ask the Owner to resend your invite or unlock below using your invited email.'
-          : 'No active team invite was found in this browser for this link. If the Owner invited you from another device, ask them to share the invite on a synced backend (VITE_TEAM_INVITE_API_BASE) or open the link in the same browser session.',
-        attemptedEmail: route.email || undefined,
+        code: 'missing_token',
+        message:
+          'Enter your invited email address below to accept your Big Bazaar Employee invite.',
         attemptedToken: route.inviteToken || undefined,
       },
     };
   }
 
-  // 2b. Bare #team route with no email/token — show unlock/retry card instead of blank state
+  // 2b. Bare #team / ?role=employee route with no email — check saved pending invite first
   if (route.isTeamRoute && !route.email && !route.inviteToken) {
+    if (pendingInvite && !kickedSet.has(pendingInvite.email.trim().toLowerCase())) {
+      if (pendingInvite.status === 'accepted' || isStandalone) {
+        return {
+          ...empty,
+          effectiveEmail: pendingInvite.email,
+          matchedTeammate: null,
+          isTeamRoute: true,
+          isKickedAttempt: false,
+          shouldAutoOpenEmployeeAlerts: true,
+          shouldAutoOpenOwnerTeam: false,
+          resolvedFromInviteLink: false,
+          pendingInstallInvite: {
+            ...pendingInvite,
+            status: 'accepted',
+            acceptedAt: pendingInvite.acceptedAt || new Date().toISOString(),
+            installedAt: isStandalone ? new Date().toISOString() : pendingInvite.installedAt,
+          },
+          shouldSavePendingInvite: pendingInvite.status !== 'accepted',
+        };
+      }
+      if (pendingInvite.status === 'pending_install') {
+        return {
+          ...empty,
+          effectiveEmail: storedEmail,
+          matchedTeammate: null,
+          isTeamRoute: true,
+          isKickedAttempt: false,
+          shouldAutoOpenEmployeeAlerts: false,
+          shouldAutoOpenOwnerTeam: false,
+          resolvedFromInviteLink: false,
+          pendingInstallInvite: pendingInvite,
+          shouldSavePendingInvite: false,
+        };
+      }
+    }
+
     const matchedStored = storedNorm && !kickedSet.has(storedNorm)
       ? teamMembers.find(
           (m) => m.email.trim().toLowerCase() === storedNorm && m.inviteStatus !== 'declined'
@@ -782,13 +934,76 @@ export function resolveSynchronousTeamEntry(params: {
         inviteError: {
           code: 'missing_token',
           message:
-            'Enter the exact email address invited by the Owner to unlock your EMPLOYEE workspace (Alerts & Orders).',
+            'Enter the exact email address invited by the Owner to unlock your EMPLOYEE workspace (Alerts, Orders & Address).',
         },
       };
     }
   }
 
-  // 3. Previously signed-in accepted roster teammate -> land straight in EMPLOYEE view
+  // 3. Previously accepted / saved employee invite (survives PWA install & relaunch at "/")
+  if (pendingInvite && !kickedSet.has(pendingInvite.email.trim().toLowerCase())) {
+    const pEmail = pendingInvite.email.trim().toLowerCase();
+    if (pendingInvite.status === 'accepted') {
+      const matched = teamMembers.find(
+        (m) => m.email.trim().toLowerCase() === pEmail && m.inviteStatus !== 'declined'
+      );
+      return {
+        ...empty,
+        effectiveEmail: pEmail,
+        matchedTeammate: matched || null,
+        isTeamRoute: route.isTeamRoute,
+        isKickedAttempt: false,
+        shouldAutoOpenEmployeeAlerts: true,
+        shouldAutoOpenOwnerTeam: false,
+        resolvedFromInviteLink: false,
+        matchedInviteToken: matched?.inviteToken || pendingInvite.inviteToken || null,
+        pendingInstallInvite: pendingInvite,
+        shouldSavePendingInvite: false,
+      };
+    }
+    if (pendingInvite.status === 'pending_install') {
+      if (isStandalone) {
+        const accepted: PendingEmployeeInvite = {
+          ...pendingInvite,
+          status: 'accepted',
+          acceptedAt: new Date().toISOString(),
+          installedAt: new Date().toISOString(),
+        };
+        const matched = teamMembers.find(
+          (m) => m.email.trim().toLowerCase() === pEmail && m.inviteStatus !== 'declined'
+        );
+        return {
+          ...empty,
+          effectiveEmail: pEmail,
+          matchedTeammate: matched || null,
+          isTeamRoute: route.isTeamRoute,
+          isKickedAttempt: false,
+          shouldAutoOpenEmployeeAlerts: true,
+          shouldAutoOpenOwnerTeam: false,
+          resolvedFromInviteLink: false,
+          pendingInstallInvite: accepted,
+          shouldSavePendingInvite: true,
+        };
+      }
+      // Re-display the Accept & Install screen if they refreshed before installing
+      if (!storedNorm) {
+        return {
+          ...empty,
+          effectiveEmail: storedEmail,
+          matchedTeammate: null,
+          isTeamRoute: route.isTeamRoute,
+          isKickedAttempt: false,
+          shouldAutoOpenEmployeeAlerts: false,
+          shouldAutoOpenOwnerTeam: false,
+          resolvedFromInviteLink: false,
+          pendingInstallInvite: pendingInvite,
+          shouldSavePendingInvite: false,
+        };
+      }
+    }
+  }
+
+  // 3b. Previously signed-in accepted roster teammate -> land straight in EMPLOYEE view
   if (storedNorm && !kickedSet.has(storedNorm)) {
     const matchedStored = teamMembers.find(
       (m) => m.email.trim().toLowerCase() === storedNorm && m.inviteStatus !== 'declined'

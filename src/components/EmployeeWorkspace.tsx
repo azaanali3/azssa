@@ -24,7 +24,7 @@ import {
   type TeamMember,
 } from '../types/team';
 
-export type EmployeeWorkspaceTab = 'alerts' | 'orders';
+export type EmployeeWorkspaceTab = 'alerts' | 'orders' | 'address';
 
 interface EmployeeWorkspaceProps {
   employee: TeamMember;
@@ -48,6 +48,7 @@ interface EmployeeWorkspaceProps {
  * Renders ONLY:
  *  - Alerts  (`Open` -> details -> `Done`)
  *  - Orders  (assigned/active order queue with delivery details)
+ *  - Address (customer shipping addresses, phones, WhatsApp status & copy)
  *
  * Strictly hides: Settings, left Owner dock, Trace, Assign to Baba AI,
  * Baba AI, Ali AI, and customer store/cart/coins/membership controls.
@@ -216,7 +217,7 @@ export function EmployeeWorkspace({
         </div>
       )}
 
-      {/* Strict 2-Tab Navigation: ONLY Alerts & Orders */}
+      {/* Strict 3-Tab Navigation: ONLY Alerts, Orders & Address */}
       <nav
         aria-label="Employee Workspace Navigation"
         data-testid="employee-workspace-tabs"
@@ -260,6 +261,20 @@ export function EmployeeWorkspace({
             <span className="min-w-[20px] h-5 px-1.5 rounded bg-gray-100 text-gray-700 text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
               {assignments.length}
             </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="employee-tab-address"
+            onClick={() => setActiveTab('address')}
+            className={`inline-flex items-center gap-1.5 h-11 px-4 border-b-2 text-xs sm:text-sm font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === 'address'
+                ? 'border-[#DC2626] text-[#DC2626]'
+                : 'border-transparent text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <MapPin className="w-4 h-4 shrink-0" />
+            <span>Address</span>
           </button>
         </div>
       </nav>
@@ -524,6 +539,130 @@ export function EmployeeWorkspace({
                         )}
                       </div>
                     </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* TAB 3: ADDRESS (customer delivery addresses, phones & WhatsApp verification) */}
+        {activeTab === 'address' && (
+          <section data-testid="employee-panel-address" className="space-y-3">
+            <div>
+              <h1 className="font-display text-lg sm:text-xl font-extrabold text-[#111827]">
+                Address ({assignments.length})
+              </h1>
+              <p className="text-xs text-gray-500">
+                Verified delivery addresses and contact numbers for your assigned orders.
+              </p>
+            </div>
+
+            {assignments.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-gray-200 p-10 text-center space-y-2">
+                <MapPin className="w-8 h-8 text-gray-300 mx-auto" />
+                <p className="font-display text-base font-bold text-gray-900">
+                  No delivery addresses yet
+                </p>
+                <p className="text-xs text-gray-500 max-w-sm mx-auto">
+                  Shipping addresses for assigned orders will appear here automatically.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {assignments.map((a) => {
+                  const fullOrder = ordersById.get(a.orderId);
+                  const street =
+                    fullOrder?.shippingAddress || a.buyerAddress || 'Address on file';
+                  const city = fullOrder?.shippingCity || a.buyerCity || 'Pakistan';
+                  const postal = fullOrder?.shippingPostal || '';
+                  const phone = fullOrder?.shippingPhone || a.buyerPhone || 'Not provided';
+                  const whatsappOk = Boolean(
+                    fullOrder?.whatsappConfirmed ?? a.whatsappConfirmed
+                  );
+                  const formatted = [
+                    `Order: ${a.orderNumber}`,
+                    `Customer: ${a.buyerName}`,
+                    `Phone: ${phone}`,
+                    `Address: ${street}, ${city}${postal ? ` (${postal})` : ''}`,
+                  ].join('\n');
+
+                  return (
+                    <article
+                      key={`addr_${a.id}`}
+                      data-testid={`employee-address-card-${a.orderNumber}`}
+                      className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 shadow-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-display text-sm font-extrabold text-gray-900 tabular-nums">
+                              {a.orderNumber}
+                            </span>
+                            {a.status === 'completed' ? (
+                              <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-extrabold uppercase">
+                                Done
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded bg-red-50 border border-red-200 text-[#991B1B] text-[10px] font-extrabold uppercase">
+                                Active
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-sm font-bold text-gray-900 mt-1 truncate">
+                            {a.buyerName}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyAddress(`addr_${a.id}`, formatted)}
+                          className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-gray-200 bg-[#FAFAFA] hover:bg-gray-100 text-[11px] font-bold text-gray-800 cursor-pointer shrink-0"
+                        >
+                          {copiedId === `addr_${a.id}` ? (
+                            <>
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="rounded-xl bg-[#FAFAFA] border border-gray-100 p-3 space-y-1.5 text-xs text-gray-700">
+                        <p className="flex items-start gap-2">
+                          <MapPin className="w-3.5 h-3.5 text-[#DC2626] shrink-0 mt-0.5" />
+                          <span>
+                            {street}, <strong>{city}</strong>
+                            {postal ? ` (${postal})` : ''}
+                          </span>
+                        </p>
+                        <p className="flex items-center gap-2 tabular-nums">
+                          <Phone className="w-3.5 h-3.5 text-gray-500 shrink-0" />
+                          <span>{phone}</span>
+                        </p>
+                        {whatsappOk && (
+                          <p className="flex items-center gap-2 text-emerald-700 font-semibold">
+                            <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>WhatsApp Verified</span>
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onOpenOrder(a)}
+                          className="inline-flex items-center gap-1 h-8 px-3 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-bold text-gray-900 cursor-pointer"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Open Order</span>
+                        </button>
+                      </div>
+                    </article>
                   );
                 })}
               </div>
