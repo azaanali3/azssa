@@ -25,9 +25,14 @@ export function PWAInstallButton() {
         }}
         title="Install Big Bazaar app"
         aria-label="Install Big Bazaar app"
-        className="inline-flex items-center justify-center gap-1.5 h-9 md:h-10 px-2.5 sm:px-3 rounded-lg border border-[#DC2626]/30 bg-red-50 hover:bg-[#DC2626] text-[#DC2626] hover:text-white text-xs sm:text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        className="inline-flex items-center justify-center gap-1.5 h-9 md:h-10 px-2 sm:px-2.5 rounded-lg border border-[#DC2626]/30 bg-red-50 hover:bg-[#DC2626] text-[#DC2626] hover:text-white text-xs sm:text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
       >
-        <Download className="w-4 h-4 shrink-0" />
+        <img
+          src="/assets/aistudio/Big_Bazaar_Luxury_Shopping_Logo_14c29abe.png"
+          alt="Big Bazaar"
+          className="w-5 h-5 sm:w-6 sm:h-6 rounded object-contain bg-black ring-1 ring-amber-300/60 shrink-0"
+        />
+        <Download className="w-3.5 h-3.5 shrink-0" />
         <span className="hidden sm:inline">Install</span>
       </button>
     );
@@ -44,6 +49,11 @@ export function PWAInstallButton() {
           aria-label="Install Big Bazaar on iOS"
           className="inline-flex items-center justify-center gap-1 h-9 px-2 rounded-lg border border-[#DC2626]/30 bg-red-50 text-[#DC2626] hover:bg-[#DC2626] hover:text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
+          <img
+            src="/assets/aistudio/Big_Bazaar_Luxury_Shopping_Logo_14c29abe.png"
+            alt="Big Bazaar"
+            className="w-5 h-5 rounded object-contain bg-black ring-1 ring-amber-300/60 shrink-0"
+          />
           <Download className="w-3.5 h-3.5 shrink-0" />
           <span className="hidden sm:inline">App</span>
         </button>
@@ -60,9 +70,16 @@ export function PWAInstallButton() {
           >
             <div className="bg-white w-full max-w-sm rounded-2xl border border-gray-200 shadow-2xl overflow-hidden">
               <div className="px-5 py-3.5 border-b border-gray-200 flex items-center justify-between gap-2">
-                <h3 className="font-display text-base font-bold text-gray-900">
-                  Install Big Bazaar
-                </h3>
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/assets/aistudio/Big_Bazaar_Luxury_Shopping_Logo_14c29abe.png"
+                    alt="Big Bazaar Logo"
+                    className="w-8 h-8 rounded-lg object-contain bg-black ring-1 ring-amber-300/60 shrink-0"
+                  />
+                  <h3 className="font-display text-base font-bold text-gray-900">
+                    Install Big Bazaar
+                  </h3>
+                </div>
                 <button
                   type="button"
                   aria-label="Close install guide"

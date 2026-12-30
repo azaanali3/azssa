@@ -122,16 +122,24 @@ export function EmployeeWorkspace({
       {/* Minimal Employee Header — EMPLOYEE badge directly above Big Bazaar */}
       <header className="sticky top-0 z-40 bg-white border-b border-gray-200">
         <div className="max-w-5xl mx-auto px-3 sm:px-6 min-h-[68px] md:min-h-[76px] py-1.5 flex items-center justify-between gap-2.5 sm:gap-4">
-          <div className="flex flex-col items-center justify-center whitespace-nowrap shrink-0 px-0.5 py-0.5">
-            <span
-              data-testid="header-role-badge"
-              className="inline-flex items-center justify-center px-2.5 py-[3px] rounded text-[10px] sm:text-[11px] font-extrabold tracking-[0.14em] uppercase leading-none mb-1 bg-[#991B1B] text-white ring-1 ring-red-200 shadow-xs whitespace-nowrap"
-            >
-              EMPLOYEE
-            </span>
-            <span className="font-display text-lg sm:text-xl md:text-2xl font-bold tracking-tight text-[#111827] leading-none">
-              Big Bazaar
-            </span>
+          <div className="inline-flex items-center gap-2 sm:gap-2.5 whitespace-nowrap shrink-0 px-0.5 py-0.5">
+            <img
+              src="/assets/aistudio/Big_Bazaar_Luxury_Shopping_Logo_14c29abe.png"
+              alt="Big Bazaar Logo"
+              data-testid="employee-header-brand-logo"
+              className="w-9 h-9 sm:w-10 sm:h-10 md:w-11 md:h-11 rounded-lg object-contain bg-black ring-1 ring-amber-300/60 shadow-xs shrink-0 p-[1px]"
+            />
+            <div className="flex flex-col items-center justify-center">
+              <span
+                data-testid="header-role-badge"
+                className="inline-flex items-center justify-center px-2.5 py-[3px] rounded text-[10px] sm:text-[11px] font-extrabold tracking-[0.14em] uppercase leading-none mb-1 bg-[#991B1B] text-white ring-1 ring-red-200 shadow-xs whitespace-nowrap"
+              >
+                EMPLOYEE
+              </span>
+              <span className="font-display text-lg sm:text-xl md:text-2xl font-bold tracking-tight text-[#111827] leading-none">
+                Big Bazaar
+              </span>
+            </div>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">

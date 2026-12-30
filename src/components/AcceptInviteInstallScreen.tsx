@@ -59,16 +59,23 @@ export function AcceptInviteInstallScreen({
       {/* Clean White & Red Top Bar with EMPLOYEE badge directly above Big Bazaar */}
       <header className="bg-white border-b border-gray-200">
         <div className="max-w-xl mx-auto px-4 min-h-[72px] py-2 flex items-center justify-center">
-          <div className="flex flex-col items-center justify-center whitespace-nowrap">
-            <span
-              data-testid="header-role-badge"
-              className="inline-flex items-center justify-center px-2.5 py-[3px] rounded text-[10px] sm:text-[11px] font-extrabold tracking-[0.14em] uppercase leading-none mb-1 bg-[#991B1B] text-white ring-1 ring-red-200 shadow-xs"
-            >
-              EMPLOYEE
-            </span>
-            <span className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#111827] leading-none">
-              Big Bazaar
-            </span>
+          <div className="inline-flex items-center gap-2.5 whitespace-nowrap">
+            <img
+              src="/assets/aistudio/Big_Bazaar_Luxury_Shopping_Logo_14c29abe.png"
+              alt="Big Bazaar Logo"
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg object-contain bg-black ring-1 ring-amber-300/60 shadow-xs shrink-0 p-[1px]"
+            />
+            <div className="flex flex-col items-center justify-center">
+              <span
+                data-testid="header-role-badge"
+                className="inline-flex items-center justify-center px-2.5 py-[3px] rounded text-[10px] sm:text-[11px] font-extrabold tracking-[0.14em] uppercase leading-none mb-1 bg-[#991B1B] text-white ring-1 ring-red-200 shadow-xs"
+              >
+                EMPLOYEE
+              </span>
+              <span className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#111827] leading-none">
+                Big Bazaar
+              </span>
+            </div>
           </div>
         </div>
       </header>
@@ -162,7 +169,12 @@ export function AcceptInviteInstallScreen({
                 }}
                 className="w-full h-12 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-sm transition-colors"
               >
-                <Download className="w-4.5 h-4.5" />
+                <img
+                  src="/assets/aistudio/Big_Bazaar_Luxury_Shopping_Logo_14c29abe.png"
+                  alt=""
+                  className="w-6 h-6 rounded-md object-contain bg-black ring-1 ring-amber-300/60 shrink-0"
+                />
+                <Download className="w-4 h-4 shrink-0" />
                 <span>Install App</span>
               </button>
             )}

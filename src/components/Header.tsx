@@ -110,30 +110,38 @@ export function Header({
   return (
     <header className="sticky top-0 z-40 bg-white border-b border-gray-200">
       <div className="max-w-[1440px] mx-auto px-3 sm:px-4 md:px-6 min-h-[68px] md:min-h-[76px] py-1.5 flex items-center justify-between gap-2.5 md:gap-6">
-        {/* Zone 1: Role Badge DIRECTLY ABOVE Big Bazaar logo */}
+        {/* Zone 1: Uploaded Big Bazaar Logo beside Role Badge + Big Bazaar title */}
         <button
           type="button"
           onClick={() => {
             onSelectTab('home');
             setDropdownOpen(false);
           }}
-          className="flex flex-col items-center justify-center whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626] rounded px-0.5 py-0.5"
+          className="inline-flex items-center gap-2 sm:gap-2.5 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626] rounded-lg px-0.5 py-0.5"
         >
-          <span
-            data-testid="header-role-badge"
-            className={`inline-flex items-center justify-center gap-1 rounded leading-none mb-1 whitespace-nowrap ${
-              isOwner
-                ? 'px-2 py-[3px] text-[10px] sm:text-[11px] font-extrabold tracking-[0.12em] uppercase bg-[#DC2626] text-white shadow-xs'
-                : isTeamMate
-                ? 'px-2.5 py-[3px] text-[10px] sm:text-[11px] font-extrabold tracking-[0.14em] uppercase bg-[#991B1B] text-white ring-1 ring-red-200 shadow-xs'
-                : 'px-1.5 py-[2px] text-[9px] sm:text-[10px] font-bold tracking-wider uppercase bg-[#111827] text-white'
-            }`}
-          >
-            {isOwner && <Crown className="w-2.5 h-2.5 shrink-0" />}
-            {isOwner ? 'OWNER' : isTeamMate ? 'EMPLOYEE' : 'PEOPLE PERSON'}
-          </span>
-          <span className="font-display text-base sm:text-lg md:text-2xl font-bold tracking-tight text-[#111827] leading-none">
-            Big Bazaar
+          <img
+            src="/assets/aistudio/Big_Bazaar_Luxury_Shopping_Logo_14c29abe.png"
+            alt="Big Bazaar Logo"
+            data-testid="header-brand-logo"
+            className="w-9 h-9 sm:w-10 sm:h-10 md:w-11 md:h-11 rounded-lg object-contain bg-black ring-1 ring-amber-300/60 shadow-xs shrink-0 p-[1px]"
+          />
+          <span className="flex flex-col items-center justify-center">
+            <span
+              data-testid="header-role-badge"
+              className={`inline-flex items-center justify-center gap-1 rounded leading-none mb-1 whitespace-nowrap ${
+                isOwner
+                  ? 'px-2 py-[3px] text-[10px] sm:text-[11px] font-extrabold tracking-[0.12em] uppercase bg-[#DC2626] text-white shadow-xs'
+                  : isTeamMate
+                  ? 'px-2.5 py-[3px] text-[10px] sm:text-[11px] font-extrabold tracking-[0.14em] uppercase bg-[#991B1B] text-white ring-1 ring-red-200 shadow-xs'
+                  : 'px-1.5 py-[2px] text-[9px] sm:text-[10px] font-bold tracking-wider uppercase bg-[#111827] text-white'
+              }`}
+            >
+              {isOwner && <Crown className="w-2.5 h-2.5 shrink-0" />}
+              {isOwner ? 'OWNER' : isTeamMate ? 'EMPLOYEE' : 'PEOPLE PERSON'}
+            </span>
+            <span className="font-display text-base sm:text-lg md:text-2xl font-bold tracking-tight text-[#111827] leading-none">
+              Big Bazaar
+            </span>
           </span>
         </button>
 
