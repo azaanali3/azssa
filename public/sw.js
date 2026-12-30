@@ -1,16 +1,16 @@
 /* Big Bazaar — Lightweight Offline App Shell Service Worker */
-const CACHE_NAME = 'big-bazaar-shell-v2';
+const CACHE_NAME = 'big-bazaar-shell-v3';
 const APP_SHELL = [
   '/',
   '/index.html',
-  '/manifest.webmanifest',
-  '/favicon-32x32.png',
-  '/pwa-192x192.png',
-  '/pwa-512x512.png',
-  '/pwa-maskable-192x192.png',
-  '/pwa-maskable-512x512.png',
-  '/apple-touch-icon.png',
-  '/big-bazaar-logo.png',
+  '/manifest.webmanifest?v=3',
+  '/favicon-32x32.png?v=3',
+  '/pwa-192x192.png?v=3',
+  '/pwa-512x512.png?v=3',
+  '/pwa-maskable-192x192.png?v=3',
+  '/pwa-maskable-512x512.png?v=3',
+  '/apple-touch-icon.png?v=3',
+  '/assets/aistudio/Big_Bazaar_Luxury_Shopping_Logo_14c29abe.png',
 ];
 
 self.addEventListener('install', (event) => {

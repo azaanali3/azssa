@@ -77,9 +77,9 @@ export function AcceptInviteInstallScreen({
         <div className="w-full max-w-md bg-white rounded-2xl border-2 border-[#DC2626]/25 shadow-xl overflow-hidden">
           <div className="bg-[#DC2626] px-5 py-5 text-white flex items-center gap-3">
             <img
-              src="/pwa-192x192.png"
+              src="/assets/aistudio/Big_Bazaar_Luxury_Shopping_Logo_14c29abe.png"
               alt="Big Bazaar Luxury Shopping Logo"
-              className="w-12 h-12 rounded-xl object-cover ring-2 ring-white/30 shadow-sm shrink-0 bg-[#9B0A16]"
+              className="w-14 h-14 rounded-xl object-contain ring-2 ring-amber-300/60 shadow-sm shrink-0 bg-black p-0.5"
             />
             <div>
               <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-red-100">

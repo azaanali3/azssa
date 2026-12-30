@@ -4,8 +4,8 @@
  * PWA install, so this triggers a clean one-tap PNG download instead.
  */
 
-export const BIG_BAZAAR_LOGO_URL = '/big-bazaar-logo.png';
-export const BIG_BAZAAR_LOGO_FILENAME = 'Big-Bazaar-Logo.png';
+export const BIG_BAZAAR_LOGO_URL = '/assets/aistudio/Big_Bazaar_Luxury_Shopping_Logo_14c29abe.png';
+export const BIG_BAZAAR_LOGO_FILENAME = 'Big-Bazaar-Luxury-Shopping-Logo.png';
 
 export async function downloadBigBazaarLogo(): Promise<boolean> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {

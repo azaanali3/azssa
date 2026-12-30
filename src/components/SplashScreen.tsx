@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
 
 interface SplashScreenProps {
-  /** Extra minimum display time in ms (longer on installed PWA launch for a polished reveal). */
+  /** Minimum display time in ms before smoothly fading out into the app. */
   durationMs?: number;
   onDone?: () => void;
 }
 
 /**
  * Full-screen hardware-accelerated Big Bazaar launch / splash screen.
- * Shows the Big Bazaar Luxury Shopping Logo on open, then smoothly fades
- * out into the full app without blocking subsequent interaction or 60fps.
+ * Displays the user's exact uploaded Big Bazaar Luxury Shopping Logo on a
+ * seamless black backdrop matching the manifest background_color, then
+ * smoothly fades out into the full app.
  */
 export function SplashScreen({ durationMs = 750, onDone }: SplashScreenProps) {
   const [phase, setPhase] = useState<'visible' | 'fading' | 'done'>('visible');
@@ -36,29 +37,21 @@ export function SplashScreen({ durationMs = 750, onDone }: SplashScreenProps) {
     <div
       data-testid="pwa-splash-screen"
       aria-label="Loading Big Bazaar"
-      className={`fixed inset-0 z-[120] flex flex-col items-center justify-center bg-[#9B0A16] bg-gradient-to-br from-[#CB1625] via-[#9B0A16] to-[#580201] text-white transition-opacity duration-300 ease-out will-change-[opacity] ${
+      className={`fixed inset-0 z-[120] flex flex-col items-center justify-center bg-black text-white transition-opacity duration-300 ease-out will-change-[opacity] ${
         phase === 'fading' ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
-      <div className="flex flex-col items-center gap-4 px-6 text-center">
-        <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-[28px] overflow-hidden shadow-2xl ring-2 ring-white/25 bg-[#9B0A16] shrink-0">
+      <div className="flex flex-col items-center gap-5 px-6 text-center">
+        <div className="w-44 h-44 sm:w-52 sm:h-52 rounded-3xl overflow-hidden bg-black shrink-0">
           <img
-            src="/pwa-512x512.png"
+            src="/assets/aistudio/Big_Bazaar_Luxury_Shopping_Logo_14c29abe.png"
             alt="Big Bazaar Luxury Shopping Logo"
-            className="w-full h-full object-cover"
+            className="w-full h-full object-contain"
             decoding="sync"
           />
         </div>
-        <div className="space-y-1">
-          <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
-            Big Bazaar
-          </h1>
-          <p className="text-xs font-medium tracking-[0.18em] uppercase text-red-100/90">
-            Buy &amp; Sell Marketplace
-          </p>
-        </div>
-        <div className="w-24 h-1 rounded-full bg-white/20 overflow-hidden mt-1">
-          <div className="h-full w-1/2 rounded-full bg-white animate-pulse" />
+        <div className="w-28 h-1 rounded-full bg-white/15 overflow-hidden">
+          <div className="h-full w-1/2 rounded-full bg-gradient-to-r from-[#DC2626] via-amber-400 to-[#DC2626] animate-pulse" />
         </div>
       </div>
     </div>

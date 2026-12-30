@@ -880,9 +880,9 @@ export function SettingsDrawer({
               <div className="md:col-span-2 bg-white rounded-2xl border border-gray-200 p-5 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3.5 min-w-0">
                   <img
-                    src="/pwa-192x192.png"
+                    src="/assets/aistudio/Big_Bazaar_Luxury_Shopping_Logo_14c29abe.png"
                     alt="Big Bazaar Luxury Shopping Logo"
-                    className="w-12 h-12 rounded-xl object-cover ring-1 ring-red-200 shadow-xs shrink-0 bg-[#9B0A16]"
+                    className="w-14 h-14 rounded-xl object-contain ring-1 ring-amber-300/60 shadow-xs shrink-0 bg-black p-0.5"
                   />
                   <div className="min-w-0">
                     <span className="text-xs font-bold uppercase tracking-wider text-gray-500 block">
