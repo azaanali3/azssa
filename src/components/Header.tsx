@@ -2,16 +2,19 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Coins,
   Crown,
+  Headphones,
   Lock,
   Search,
   ShoppingBag,
   User as UserIcon,
+  Volume2,
   X,
 } from 'lucide-react';
 import { applyImageFallback, formatPKR } from '../data/catalog';
 import { getSmartSuggestions } from '../data/search';
 import type { AppTab, Product, SaleSlot } from '../types/marketplace';
 import { computeProductSaleBreakdown } from '../utils/sales';
+import { useAudioPlayer } from './AudioPlayerContext';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
@@ -58,6 +61,8 @@ export function Header({
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const { isPlaying, isMuted, needsInteraction, setDrawerOpen: setAudioDrawerOpen } =
+    useAudioPlayer();
 
   const suggestions = useMemo(
     () => getSmartSuggestions(searchQuery, products),
@@ -330,6 +335,30 @@ export function Header({
                 {cartCount}
               </span>
             )}
+          </button>
+
+          <button
+            type="button"
+            data-testid="header-audio-button"
+            onClick={() => setAudioDrawerOpen(true)}
+            aria-label="Open Big Bazaar Audio Player"
+            title="Audio Player — Ye Deewane & Top 15 Songs"
+            className={`relative inline-flex items-center justify-center gap-1.5 h-9 md:h-10 px-2.5 sm:px-3 rounded-lg border text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              isPlaying && !isMuted
+                ? 'bg-[#DC2626] border-[#DC2626] text-white hover:bg-[#B91C1C]'
+                : needsInteraction && !isMuted
+                ? 'bg-red-50 border-[#DC2626] text-[#DC2626] hover:bg-red-100 animate-pulse'
+                : 'bg-white border-gray-200 text-gray-800 hover:border-red-200 hover:bg-red-50 hover:text-[#DC2626]'
+            }`}
+          >
+            {isPlaying && !isMuted ? (
+              <Volume2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <Headphones className="w-4 h-4 shrink-0" />
+            )}
+            <span className="hidden md:inline">
+              {needsInteraction && !isPlaying && !isMuted ? 'Play' : 'Audio'}
+            </span>
           </button>
 
           <button

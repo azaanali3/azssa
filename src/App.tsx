@@ -20,6 +20,8 @@ import {
   type MembershipState,
 } from './components/MembershipCard';
 import { AcceptInviteInstallScreen } from './components/AcceptInviteInstallScreen';
+import { AudioProvider } from './components/AudioPlayerContext';
+import { AudioPlayerDrawer } from './components/AudioPlayerDrawer';
 import { EmployeeWorkspace } from './components/EmployeeWorkspace';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProductCard } from './components/ProductCard';
@@ -3946,7 +3948,10 @@ function MarketplaceApp() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <MarketplaceApp />
+      <AudioProvider>
+        <MarketplaceApp />
+        <AudioPlayerDrawer />
+      </AudioProvider>
     </ErrorBoundary>
   );
 }
