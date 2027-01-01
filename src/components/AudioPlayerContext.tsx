@@ -128,7 +128,7 @@ export function AudioProvider({ children }: { children: ReactNode }) {
 
   const attemptAutoplay = useCallback(async () => {
     const el = mediaRef.current;
-    if (!el || isMuted || !currentTrack.src) return false;
+    if (!el || isMuted || !currentTrack.audioUrl) return false;
     try {
       el.muted = false;
       el.volume = volume;
@@ -141,7 +141,7 @@ export function AudioProvider({ children }: { children: ReactNode }) {
       setNeedsInteraction(true);
       return false;
     }
-  }, [isMuted, currentTrack.src, volume]);
+  }, [isMuted, currentTrack.audioUrl, volume]);
 
   // Attempt autoplay once on app open
   const initialAutoplayTriedRef = useRef(false);
@@ -209,7 +209,7 @@ export function AudioProvider({ children }: { children: ReactNode }) {
 
   const playTrack = useCallback(
     async (track: AudioTrack) => {
-      if (!track.src) {
+      if (!track.audioUrl) {
         // Check if user already cached an offline copy for this track ID
         const cachedUrl = await getCachedAudioObjectUrl(track.id);
         if (cachedUrl) {
@@ -220,7 +220,7 @@ export function AudioProvider({ children }: { children: ReactNode }) {
           return;
         }
         showNotice(
-          `Add your licensed MP3 URL for "${track.title}" inside src/data/audioPlaylist.ts to play it.`,
+          `Add your licensed MP3 URL in audioUrl for "${track.title}" inside src/data/audioPlaylist.ts to play it.`,
           'info'
         );
         return;
@@ -234,7 +234,7 @@ export function AudioProvider({ children }: { children: ReactNode }) {
         await loadAndPlaySource(cachedUrl, track, idx >= 0 ? idx : 0, true);
         return;
       }
-      await loadAndPlaySource(track.src, track, idx >= 0 ? idx : 0, false);
+      await loadAndPlaySource(track.audioUrl, track, idx >= 0 ? idx : 0, false);
     },
     [loadAndPlaySource, revokeActiveObjectUrl, showNotice]
   );
@@ -246,7 +246,7 @@ export function AudioProvider({ children }: { children: ReactNode }) {
         title: record.title,
         artist: record.artist,
         region: record.region,
-        src: record.src,
+        audioUrl: record.audioUrl,
         downloadFilename: record.downloadFilename,
         subtitle: record.subtitle,
       };
@@ -294,7 +294,7 @@ export function AudioProvider({ children }: { children: ReactNode }) {
   }, [isPlaying, volume]);
 
   const playableTracks = useMemo(
-    () => AUDIO_PLAYLIST.filter((t) => Boolean(t.src)),
+    () => AUDIO_PLAYLIST.filter((t) => Boolean(t.audioUrl)),
     []
   );
 
@@ -358,16 +358,16 @@ export function AudioProvider({ children }: { children: ReactNode }) {
 
   const downloadTrack = useCallback(
     async (track: AudioTrack) => {
-      if (!track.src) {
+      if (!track.audioUrl) {
         showNotice(
-          `Add your licensed MP3 URL for "${track.title}" inside src/data/audioPlaylist.ts before downloading.`,
+          `Add your licensed MP3 URL in audioUrl for "${track.title}" inside src/data/audioPlaylist.ts before downloading.`,
           'info'
         );
         return;
       }
 
       setDownloadingId(track.id);
-      const triggered = triggerDirectFileDownload(track.src, track.downloadFilename);
+      const triggered = triggerDirectFileDownload(track.audioUrl, track.downloadFilename);
       const cachedOffline = await cacheAudioTrackForOffline(track);
 
       const record: DownloadedAudioRecord = {
@@ -375,7 +375,7 @@ export function AudioProvider({ children }: { children: ReactNode }) {
         title: track.title,
         artist: track.artist,
         region: track.region,
-        src: track.src,
+        audioUrl: track.audioUrl,
         downloadFilename: track.downloadFilename,
         downloadedAt: new Date().toISOString(),
         cachedOffline,
@@ -476,7 +476,7 @@ export function AudioProvider({ children }: { children: ReactNode }) {
       {/* Single persistent hidden MP4/audio player so music never doubles or restarts */}
       <video
         ref={mediaRef}
-        src={AUDIO_PLAYLIST[0].src}
+        src={AUDIO_PLAYLIST[0].audioUrl}
         loop={playableTracks.length <= 1}
         playsInline
         preload="metadata"

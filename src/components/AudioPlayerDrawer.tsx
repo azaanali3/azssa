@@ -7,6 +7,7 @@ import {
   Music2,
   Pause,
   Play,
+  Search,
   SkipBack,
   SkipForward,
   Trash2,
@@ -17,7 +18,7 @@ import {
 import { formatAudioTime, triggerDirectFileDownload } from '../utils/audioDownloads';
 import { useAudioPlayer } from './AudioPlayerContext';
 
-type AudioDrawerTab = 'top15' | 'downloads';
+type AudioDrawerTab = 'top50' | 'downloads';
 
 export function AudioPlayerDrawer() {
   const {
@@ -47,12 +48,25 @@ export function AudioPlayerDrawer() {
     removeDownload,
   } = useAudioPlayer();
 
-  const [activeTab, setActiveTab] = useState<AudioDrawerTab>('top15');
+  const [activeTab, setActiveTab] = useState<AudioDrawerTab>('top50');
+  const [filterQuery, setFilterQuery] = useState('');
 
   const downloadedIds = useMemo(
     () => new Set(downloads.map((d) => d.id)),
     [downloads]
   );
+
+  const filteredPlaylist = useMemo(() => {
+    const q = filterQuery.trim().toLowerCase();
+    if (!q) return playlist.map((track, index) => ({ track, index }));
+    return playlist
+      .map((track, index) => ({ track, index }))
+      .filter(
+        ({ track }) =>
+          track.title.toLowerCase().includes(q) ||
+          track.artist.toLowerCase().includes(q)
+      );
+  }, [playlist, filterQuery]);
 
   if (!drawerOpen) return null;
 
@@ -79,7 +93,7 @@ export function AudioPlayerDrawer() {
                 Big Bazaar Audio
               </h2>
               <p className="text-[11px] text-gray-500 truncate">
-                Top 15 Pakistan &amp; World Hits
+                Top 50 Pakistan · Family-Friendly Playlist
               </p>
             </div>
           </div>
@@ -240,7 +254,7 @@ export function AudioPlayerDrawer() {
           </div>
         )}
 
-        {/* Two Tabs: Top 15 & Downloads */}
+        {/* Two Tabs: Top 50 Pakistan & Downloads */}
         <div
           role="tablist"
           aria-label="Audio Drawer Tabs"
@@ -249,17 +263,17 @@ export function AudioPlayerDrawer() {
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === 'top15'}
-            data-testid="audio-tab-top15"
-            onClick={() => setActiveTab('top15')}
-            className={`flex-1 inline-flex items-center justify-center gap-1.5 h-11 border-b-2 text-xs sm:text-sm font-extrabold transition-colors cursor-pointer ${
-              activeTab === 'top15'
+            aria-selected={activeTab === 'top50'}
+            data-testid="audio-tab-top50"
+            onClick={() => setActiveTab('top50')}
+            className={`flex-1 inline-flex items-center justify-center gap-1.5 h-11 border-b-2 text-xs sm:text-sm font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === 'top50'
                 ? 'border-[#DC2626] text-[#DC2626]'
                 : 'border-transparent text-gray-600 hover:text-gray-900'
             }`}
           >
-            <ListMusic className="w-4 h-4" />
-            <span>Top 15</span>
+            <ListMusic className="w-4 h-4 shrink-0" />
+            <span>Top 50 Pakistan</span>
           </button>
 
           <button
@@ -289,117 +303,142 @@ export function AudioPlayerDrawer() {
 
         {/* Scrollable Playlist / Downloads Content */}
         <div className="flex-1 overflow-y-auto bg-[#FAFAFA] divide-y divide-gray-200">
-          {activeTab === 'top15' && (
-            <div data-testid="audio-panel-top15">
-              {playlist.map((track, idx) => {
-                const isActive = currentTrack.id === track.id;
-                const isDownloaded = downloadedIds.has(track.id);
-                const isDownloading = downloadingId === track.id;
-                const hasSource = Boolean(track.src);
+          {activeTab === 'top50' && (
+            <div data-testid="audio-panel-top50">
+              <div className="sticky top-0 z-10 bg-white px-4 py-2.5 border-b border-gray-200">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={filterQuery}
+                    onChange={(e) => setFilterQuery(e.target.value)}
+                    placeholder="Search Top 50 Pakistani songs or artists..."
+                    aria-label="Search Top 50 Pakistan songs"
+                    className="w-full h-9 pl-8 pr-8 rounded-lg bg-[#FAFAFA] border border-gray-200 text-xs text-gray-900 placeholder:text-gray-400 focus:bg-white focus:border-[#DC2626] focus:outline-none"
+                  />
+                  {filterQuery && (
+                    <button
+                      type="button"
+                      aria-label="Clear song search"
+                      onClick={() => setFilterQuery('')}
+                      className="p-1 absolute right-1.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
 
-                return (
-                  <div
-                    key={track.id}
-                    data-testid={`audio-row-${track.id}`}
-                    className={`px-4 py-3 flex items-center justify-between gap-3 transition-colors ${
-                      isActive ? 'bg-red-50/70' : 'bg-white hover:bg-gray-50'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <span
-                        className={`w-6 text-xs font-mono font-bold tabular-nums text-center shrink-0 ${
-                          isActive ? 'text-[#DC2626]' : 'text-gray-400'
-                        }`}
-                      >
-                        {String(idx + 1).padStart(2, '0')}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span
-                            className={`text-sm font-bold truncate ${
-                              isActive ? 'text-[#DC2626]' : 'text-gray-900'
-                            }`}
-                          >
-                            {track.title}
-                          </span>
-                          <span
-                            className={`px-1.5 py-[1px] rounded text-[9px] font-extrabold uppercase tracking-wider shrink-0 ${
-                              track.region === 'Pakistan'
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                : 'bg-blue-50 text-blue-700 border border-blue-200'
-                            }`}
-                          >
-                            {track.region}
-                          </span>
-                          {!hasSource && (
-                            <span className="px-1.5 py-[1px] rounded text-[9px] font-bold bg-gray-100 text-gray-500 border border-gray-200 shrink-0">
-                              URL Slot
+              {filteredPlaylist.length === 0 ? (
+                <div className="p-8 text-center text-xs text-gray-500">
+                  No Pakistani songs matched &ldquo;{filterQuery}&rdquo;.
+                </div>
+              ) : (
+                filteredPlaylist.map(({ track, index }) => {
+                  const isActive = currentTrack.id === track.id;
+                  const isDownloaded = downloadedIds.has(track.id);
+                  const isDownloading = downloadingId === track.id;
+                  const hasSource = Boolean(track.audioUrl);
+
+                  return (
+                    <div
+                      key={track.id}
+                      data-testid={`audio-row-${track.id}`}
+                      className={`px-4 py-3 flex items-center justify-between gap-3 transition-colors ${
+                        isActive ? 'bg-red-50/70' : 'bg-white hover:bg-gray-50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <span
+                          className={`w-6 text-xs font-mono font-bold tabular-nums text-center shrink-0 ${
+                            isActive ? 'text-[#DC2626]' : 'text-gray-400'
+                          }`}
+                        >
+                          {String(index + 1).padStart(2, '0')}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className={`text-sm font-bold truncate ${
+                                isActive ? 'text-[#DC2626]' : 'text-gray-900'
+                              }`}
+                            >
+                              {track.title}
                             </span>
-                          )}
+                            {hasSource ? (
+                              <span className="px-1.5 py-[1px] rounded text-[9px] font-extrabold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                                Ready
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-[1px] rounded text-[9px] font-bold bg-gray-100 text-gray-500 border border-gray-200 shrink-0">
+                                audioUrl
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-gray-500 truncate mt-0.5">
+                            {track.artist}
+                          </p>
                         </div>
-                        <p className="text-xs text-gray-500 truncate mt-0.5">
-                          {track.artist}
-                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          aria-label={`Play ${track.title}`}
+                          data-testid={`audio-play-${track.id}`}
+                          onClick={() => {
+                            if (isActive) {
+                              togglePlayPause();
+                            } else {
+                              void playTrack(track);
+                            }
+                          }}
+                          className={`w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer transition-colors ${
+                            isActive && isPlaying
+                              ? 'bg-[#DC2626] text-white'
+                              : 'border border-gray-200 bg-white hover:bg-red-50 hover:border-red-200 text-gray-800 hover:text-[#DC2626]'
+                          }`}
+                        >
+                          {isActive && isPlaying ? (
+                            <Pause className="w-3.5 h-3.5" />
+                          ) : (
+                            <Play className="w-3.5 h-3.5 ml-0.5" />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isDownloading}
+                          aria-label={`Download ${track.title}`}
+                          data-testid={`audio-download-${track.id}`}
+                          onClick={() => {
+                            void downloadTrack(track);
+                          }}
+                          className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1 text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-60 ${
+                            isDownloaded
+                              ? 'bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                              : 'border border-gray-200 bg-[#FAFAFA] hover:bg-[#DC2626] hover:border-[#DC2626] text-gray-700 hover:text-white'
+                          }`}
+                        >
+                          {isDownloaded ? (
+                            <>
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              <span className="hidden sm:inline">Saved</span>
+                            </>
+                          ) : (
+                            <>
+                              <Download className="w-3.5 h-3.5 shrink-0" />
+                              <span className="hidden sm:inline">
+                                {isDownloading ? 'Saving...' : 'Download'}
+                              </span>
+                            </>
+                          )}
+                        </button>
                       </div>
                     </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        aria-label={`Play ${track.title}`}
-                        data-testid={`audio-play-${track.id}`}
-                        onClick={() => {
-                          if (isActive) {
-                            togglePlayPause();
-                          } else {
-                            void playTrack(track);
-                          }
-                        }}
-                        className={`w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer transition-colors ${
-                          isActive && isPlaying
-                            ? 'bg-[#DC2626] text-white'
-                            : 'border border-gray-200 bg-white hover:bg-red-50 hover:border-red-200 text-gray-800 hover:text-[#DC2626]'
-                        }`}
-                      >
-                        {isActive && isPlaying ? (
-                          <Pause className="w-3.5 h-3.5" />
-                        ) : (
-                          <Play className="w-3.5 h-3.5 ml-0.5" />
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={isDownloading}
-                        aria-label={`Download ${track.title}`}
-                        data-testid={`audio-download-${track.id}`}
-                        onClick={() => {
-                          void downloadTrack(track);
-                        }}
-                        className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1 text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-60 ${
-                          isDownloaded
-                            ? 'bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-                            : 'border border-gray-200 bg-[#FAFAFA] hover:bg-[#DC2626] hover:border-[#DC2626] text-gray-700 hover:text-white'
-                        }`}
-                      >
-                        {isDownloaded ? (
-                          <>
-                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                            <span className="hidden sm:inline">Saved</span>
-                          </>
-                        ) : (
-                          <>
-                            <Download className="w-3.5 h-3.5 shrink-0" />
-                            <span className="hidden sm:inline">
-                              {isDownloading ? 'Saving...' : 'Download'}
-                            </span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           )}
 
@@ -412,7 +451,7 @@ export function AudioPlayerDrawer() {
                     No downloaded songs yet
                   </p>
                   <p className="text-xs text-gray-500 max-w-xs mx-auto">
-                    Tap <strong>Download</strong> on any song in <strong>Top 15</strong> to save it here for offline playback and direct device download.
+                    Tap <strong>Download</strong> on any song in <strong>Top 50 Pakistan</strong> to save it here for offline playback and direct device download.
                   </p>
                 </div>
               ) : (
@@ -465,7 +504,10 @@ export function AudioPlayerDrawer() {
                           type="button"
                           aria-label={`Save ${record.title} again`}
                           onClick={() =>
-                            triggerDirectFileDownload(record.src, record.downloadFilename)
+                            triggerDirectFileDownload(
+                              record.audioUrl,
+                              record.downloadFilename
+                            )
                           }
                           className="w-8 h-8 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-700 inline-flex items-center justify-center cursor-pointer"
                         >

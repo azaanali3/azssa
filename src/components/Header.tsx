@@ -342,7 +342,7 @@ export function Header({
             data-testid="header-audio-button"
             onClick={() => setAudioDrawerOpen(true)}
             aria-label="Open Big Bazaar Audio Player"
-            title="Audio Player — Ye Deewane & Top 15 Songs"
+            title="Audio Player — Ye Deewane & Top 50 Pakistan Songs"
             className={`relative inline-flex items-center justify-center gap-1.5 h-9 md:h-10 px-2.5 sm:px-3 rounded-lg border text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               isPlaying && !isMuted
                 ? 'bg-[#DC2626] border-[#DC2626] text-white hover:bg-[#B91C1C]'

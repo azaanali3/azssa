@@ -41,11 +41,11 @@ export function buildDownloadCacheKey(trackId: string): string {
 }
 
 export async function cacheAudioTrackForOffline(track: AudioTrack): Promise<boolean> {
-  if (typeof window === 'undefined' || !('caches' in window) || !track.src) {
+  if (typeof window === 'undefined' || !('caches' in window) || !track.audioUrl) {
     return false;
   }
   try {
-    const response = await fetch(track.src);
+    const response = await fetch(track.audioUrl);
     if (!response.ok) return false;
     const cache = await window.caches.open(AUDIO_CACHE_NAME);
     await cache.put(buildDownloadCacheKey(track.id), response.clone());
