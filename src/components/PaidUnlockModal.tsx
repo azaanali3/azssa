@@ -69,7 +69,7 @@ export function PaidUnlockModal({
       aria-modal="true"
       aria-label={title}
       data-testid="paid-unlock-modal"
-      className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-[60] bg-white/80 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

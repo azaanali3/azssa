@@ -1,7 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Bell, Download, ExternalLink, Gift, Settings, Share, Truck, X } from 'lucide-react';
+import { ArrowLeft, Download, Gift, Share, Truck, X } from 'lucide-react';
 import { ActiveSalesStrip } from './components/ActiveSalesStrip';
-import { Agent10SidebarCard } from './components/Agent10SidebarCard';
 import { BottomNav } from './components/BottomNav';
 import type { SavedShippingInfo } from './components/CartCheckoutDrawer';
 import type { CoinPayMethod } from './components/CoinCheckoutModal';
@@ -21,8 +20,6 @@ import {
   type MembershipState,
 } from './components/MembershipCard';
 import { AcceptInviteInstallScreen } from './components/AcceptInviteInstallScreen';
-import { AudioProvider } from './components/AudioPlayerContext';
-import { AudioPlayerDrawer } from './components/AudioPlayerDrawer';
 import { EmployeeWorkspace } from './components/EmployeeWorkspace';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProductCard } from './components/ProductCard';
@@ -55,7 +52,6 @@ import {
   showOwnerOrderBrowserNotification,
   type BrowserNotificationPermissionState,
 } from './utils/alertsQueueAdapter';
-import { stopSpeechSafe } from './utils/speech';
 import { flushStorageWrites, scheduleStorageWrite } from './utils/storage';
 import { acceptTeamInviteViaApi, declineTeamInviteViaApi } from './utils/teamInviteEmail';
 import {
@@ -2854,8 +2850,7 @@ function MarketplaceApp() {
       if (!isOwnerRef.current) return;
       // 1. Flush throttled writes safely so zero critical localStorage data (incl. likes/reviews) is lost
       flushStorageWrites();
-      // 2. Stop non-essential speech & clear transient overlays
-      stopSpeechSafe();
+      // 2. Clear transient overlays
       if (toastTimerRef.current) {
         window.clearTimeout(toastTimerRef.current);
         toastTimerRef.current = null;
@@ -3242,7 +3237,7 @@ function MarketplaceApp() {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-[#111827] flex flex-col overflow-x-clip pb-[calc(70px+env(safe-area-inset-bottom))] md:pb-0">
+    <div className="min-h-screen bg-[#FFFFFF] text-[#111827] flex flex-col overflow-x-clip pb-[calc(70px+env(safe-area-inset-bottom))] md:pb-0">
       <Header
         activeTab={activeTab}
         onSelectTab={jumpToSection}
@@ -3367,111 +3362,14 @@ function MarketplaceApp() {
 
       <main
         key={aliSoftRestartKey}
-        className={`flex-1 max-w-[1440px] w-full mx-auto px-4 md:pr-6 py-4 md:py-5 transition-[padding] duration-200 ${
-          isOwner
-            ? 'md:pl-6'
-            : currentTeamMate
+        className={`flex-1 max-w-[1440px] w-full mx-auto px-4 md:pr-6 py-4 md:py-5 space-y-6 transition-[padding] duration-200 ${
+          isOwner || currentTeamMate
             ? dockCollapsed
               ? 'md:pl-12'
               : 'md:pl-[92px]'
             : 'md:pl-6'
         }`}
       >
-        <div
-          className={
-            isOwner
-              ? 'flex flex-col lg:flex-row lg:items-start gap-5'
-              : 'space-y-6'
-          }
-        >
-          {isOwner && (
-            <aside
-              aria-label="Agent 10 and Owner Controls Sidebar"
-              data-testid="owner-left-sidebar"
-              className="w-full lg:w-[320px] xl:w-[336px] shrink-0 space-y-3 lg:sticky lg:top-[76px]"
-            >
-              {/* 1. Standalone Agent 10 Card — ALWAYS FIRST, outside Alerts & Settings */}
-              <Agent10SidebarCard
-                isOwner={isOwner}
-                storeOrders={orders}
-                onNotify={notify}
-              />
-
-              {/* 2. Alerts & Settings Controls — strictly BELOW Agent 10 */}
-              <div
-                data-testid="owner-sidebar-nav"
-                className="bg-white border border-gray-200 rounded-2xl p-2.5 shadow-sm space-y-1.5"
-              >
-                <div className="px-2 pt-0.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-gray-500">
-                  Orders &amp; Controls
-                </div>
-                <button
-                  type="button"
-                  data-testid="sidebar-alerts-button"
-                  onClick={() => setNotificationsOpen(true)}
-                  className={`w-full h-11 px-3 rounded-xl flex items-center justify-between gap-2 text-sm font-bold transition-colors cursor-pointer ${
-                    notificationsOpen
-                      ? 'bg-[#DC2626] text-white'
-                      : 'bg-gray-50 hover:bg-red-50 text-gray-900 hover:text-[#DC2626] border border-gray-200'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2.5 min-w-0">
-                    <Bell className="w-4 h-4 shrink-0" />
-                    <span className="truncate">Alerts</span>
-                  </span>
-                  {activeNotificationCount > 0 && (
-                    <span
-                      className={`min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-extrabold flex items-center justify-center tabular-nums ${
-                        notificationsOpen
-                          ? 'bg-white text-[#DC2626]'
-                          : 'bg-[#DC2626] text-white'
-                      }`}
-                    >
-                      {activeNotificationCount > 99 ? '99+' : activeNotificationCount}
-                    </span>
-                  )}
-                </button>
-
-                {activeBannerAssignment &&
-                  !activeBannerAssignment.dismissedBanner &&
-                  activeBannerAssignment.status !== 'completed' && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleOpenOrderAssignment(activeBannerAssignment.id, 'details')
-                      }
-                      className="w-full h-9 px-3 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-[#DC2626] text-xs font-extrabold flex items-center justify-between gap-2 cursor-pointer"
-                    >
-                      <span className="inline-flex items-center gap-1.5 min-w-0">
-                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">Open Latest Order</span>
-                      </span>
-                      <span className="font-mono text-[10px] shrink-0">
-                        {activeBannerAssignment.orderNumber}
-                      </span>
-                    </button>
-                  )}
-
-                <button
-                  type="button"
-                  data-testid="sidebar-settings-button"
-                  onClick={() => openSettings('team')}
-                  className={`w-full h-11 px-3 rounded-xl flex items-center justify-between gap-2 text-sm font-bold transition-colors cursor-pointer ${
-                    settingsOpen
-                      ? 'bg-[#DC2626] text-white'
-                      : 'bg-gray-50 hover:bg-red-50 text-gray-900 hover:text-[#DC2626] border border-gray-200'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2.5 min-w-0">
-                    <Settings className="w-4 h-4 shrink-0" />
-                    <span className="truncate">Settings</span>
-                  </span>
-                </button>
-              </div>
-            </aside>
-          )}
-
-          <div className={isOwner ? 'flex-1 min-w-0 space-y-6' : 'space-y-6'}>
         {activeTab === 'sell' ? (
           /* FOCUSED EMAIL-GATED SELL STUDIO (Strictly Inside Sell) */
           <section
@@ -3489,8 +3387,8 @@ function MarketplaceApp() {
             </button>
             <Suspense
               fallback={
-                <div className="bg-white border border-gray-200 rounded-xl p-10 flex items-center justify-center">
-                  <div className="w-7 h-7 rounded-full border-2 border-[#DC2626] border-t-transparent animate-spin" />
+                <div className="bg-[#FFFFFF] border border-gray-200 rounded-xl p-10 flex items-center justify-center">
+                  <div className="w-7 h-7 rounded-full border-2 border-[#d90429] border-t-transparent animate-spin" />
                 </div>
               }
             >
@@ -3598,8 +3496,8 @@ function MarketplaceApp() {
           {/* Continuous 5-Column Product Grid — NO pagination */}
           <div ref={gridRef} className="space-y-4 scroll-mt-20">
             {activeProducts.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center">
-                <p className="font-display text-lg font-semibold text-gray-900 mb-1">
+              <div className="bg-[#FFFFFF] rounded-2xl border border-gray-200 p-12 text-center">
+                <p className="font-display text-lg font-semibold text-[#111827] mb-1">
                   No matching products found
                 </p>
                 <p className="text-sm text-gray-500 mb-4">
@@ -3685,16 +3583,12 @@ function MarketplaceApp() {
           </div>
         </section>
         )}
-          </div>
-        </div>
       </main>
 
-      <footer className="hidden md:block border-t border-gray-200 bg-white mt-6">
+      <footer className="hidden md:block border-t border-gray-200 bg-[#FFFFFF] mt-6">
         <div
-          className={`max-w-[1440px] mx-auto pr-6 py-4 flex items-center justify-between text-xs text-gray-500 transition-[padding] duration-200 ${
-            isOwner
-              ? 'md:pl-6'
-              : currentTeamMate
+          className={`max-w-[1440px] mx-auto pr-6 py-4 flex items-center justify-between text-xs text-gray-600 transition-[padding] duration-200 ${
+            isOwner || currentTeamMate
               ? dockCollapsed
                 ? 'md:pl-12'
                 : 'md:pl-[92px]'
@@ -3916,11 +3810,9 @@ function MarketplaceApp() {
         </Suspense>
       )}
 
-      {/* Owner uses the pinned Left Sidebar (Agent 10 above Alerts & Settings); keep floating dock for Employees */}
-      {!isOwner && (
-        <LeftActionDock
-          isOwner={false}
-          isEmployee={Boolean(currentTeamMate) && !isOwner}
+      <LeftActionDock
+        isOwner={isOwner}
+        isEmployee={Boolean(currentTeamMate) && !isOwner}
         collapsed={dockCollapsed}
         onToggleCollapse={() => setDockCollapsed((c) => !c)}
         notificationCount={activeNotificationCount}
@@ -3935,8 +3827,7 @@ function MarketplaceApp() {
             ? 'settings'
             : null
         }
-        />
-      )}
+      />
 
       {/* Rendered eagerly (no Suspense) so matched EMPLOYEE invite links land directly on frame 1 */}
       {notificationsOpen && (isOwner || Boolean(currentTeamMate)) && (
@@ -4053,10 +3944,7 @@ function MarketplaceApp() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <AudioProvider>
-        <MarketplaceApp />
-        <AudioPlayerDrawer />
-      </AudioProvider>
+      <MarketplaceApp />
     </ErrorBoundary>
   );
 }

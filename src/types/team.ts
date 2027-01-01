@@ -72,31 +72,10 @@ export interface DutyAlarmLogEntry {
 }
 
 /**
- * Plays a short attention beep via Web Audio API when an on-duty employee
- * steps away / hides the tab. Fails silently if browser autoplay blocks audio.
+ * Duty alarm audio is disabled. Safe no-op preserves existing caller compatibility.
  */
 export function playDutyAlarmBeep(): void {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(880, ctx.currentTime);
-    osc.frequency.setValueAtTime(660, ctx.currentTime + 0.14);
-    osc.frequency.setValueAtTime(880, ctx.currentTime + 0.28);
-    gain.gain.setValueAtTime(0.12, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.46);
-  } catch {
-    // Graceful fallback if audio is blocked
-  }
+  // Audio effects disabled
 }
 
 export interface SickReport {

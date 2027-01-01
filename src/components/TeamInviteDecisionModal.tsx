@@ -29,7 +29,7 @@ export function TeamInviteDecisionModal({
       aria-modal="true"
       aria-label="Big Bazaar Team Invitation"
       data-testid="team-invite-decision-modal"
-      className="fixed inset-0 z-[75] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-[75] bg-white/80 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div className="bg-white rounded-2xl border-2 border-[#DC2626]/30 shadow-2xl max-w-md w-full overflow-hidden">
         <div className="bg-[#DC2626] px-5 py-4 text-white flex items-center justify-between gap-3">

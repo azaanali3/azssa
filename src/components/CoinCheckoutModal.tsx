@@ -72,7 +72,7 @@ export function CoinCheckoutModal({
       aria-modal="true"
       aria-label="Coin Shop Payment Checkout"
       data-testid="coin-checkout-modal"
-      className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-[70] bg-white/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

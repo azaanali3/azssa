@@ -3,13 +3,13 @@
 @theme {
   --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --color-brand: #dc2626;
-  --color-brand-hover: #b91c1c;
-  --color-brand-soft: #fef2f2;
-  --color-trust: #dc2626;
+  --color-brand: #d90429;
+  --color-brand-hover: #ff1e42;
+  --color-brand-soft: #fff1f2;
+  --color-trust: #d90429;
   --color-ink: #111827;
   --color-muted: #52525b;
-  --color-canvas: #fafafa;
+  --color-canvas: #ffffff;
   --color-surface: #ffffff;
   --color-line: #e5e7eb;
 }
@@ -18,6 +18,8 @@
   html,
   body {
     overflow-x: clip;
+    background-color: #ffffff;
+    color: #111827;
   }
 
   html {

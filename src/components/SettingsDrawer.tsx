@@ -367,7 +367,7 @@ export function SettingsDrawer({
       aria-modal="true"
       aria-label="Big Bazaar Settings"
       data-testid="settings-drawer"
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex justify-end"
+      className="fixed inset-0 z-50 bg-white/80 backdrop-blur-sm flex justify-end"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

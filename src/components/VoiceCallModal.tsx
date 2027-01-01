@@ -321,7 +321,7 @@ export function VoiceCallModal({
       aria-modal="true"
       aria-label="Baba AI Outgoing Customer Voice Call"
       data-testid="voice-call-modal"
-      className="fixed inset-0 z-[75] bg-black/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-[75] bg-white/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
     >
       <div className="bg-white w-full max-w-lg rounded-3xl overflow-hidden shadow-2xl border border-red-200 flex flex-col max-h-[90vh]">
         {/* Header — Outgoing Customer Call Status */}

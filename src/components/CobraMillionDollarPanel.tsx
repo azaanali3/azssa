@@ -125,10 +125,6 @@ export function CobraMillionDollarPanel({
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [recordingSec, setRecordingSec] = useState(0);
   const [sessionPreviewUrl, setSessionPreviewUrl] = useState<string | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const recordChunksRef = useRef<Blob[]>([]);
-  const recordTimerRef = useRef<number | null>(null);
-  const recordingStartedAtRef = useRef<number>(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const voiceAdapter = useMemo(() => createVoiceSynthesisAdapter(), []);
@@ -147,14 +143,6 @@ export function CobraMillionDollarPanel({
 
   useEffect(() => {
     return () => {
-      if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current);
-      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-        try {
-          recorderRef.current.stop();
-        } catch {
-          // Ignore teardown errors
-        }
-      }
       if (sessionPreviewUrl) URL.revokeObjectURL(sessionPreviewUrl);
     };
   }, [sessionPreviewUrl]);
@@ -267,74 +255,14 @@ export function CobraMillionDollarPanel({
 
   async function handleStartRecordingVoice() {
     if (!isOwner) return;
-    if (!voiceConsentChecked) {
-      setVoiceErrorMsg(
-        'Please tick the Owner voice consent checkbox before recording.'
-      );
-      return;
-    }
-    setVoiceErrorMsg(null);
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setVoiceErrorMsg(
-        'Microphone recording is not available in this browser. Upload an audio file instead.'
-      );
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      recorderRef.current = recorder;
-      recordChunksRef.current = [];
-      setRecordingSec(0);
-      recordingStartedAtRef.current = Date.now();
-      setIsRecordingVoice(true);
-      setVoiceStatusMsg('Recording Owner voice sample… Tap Stop when finished.');
-
-      recordTimerRef.current = window.setInterval(() => {
-        setRecordingSec((s) => s + 1);
-      }, 1000);
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) recordChunksRef.current.push(ev.data);
-      };
-
-      recorder.onstop = () => {
-        if (recordTimerRef.current !== null) {
-          window.clearInterval(recordTimerRef.current);
-          recordTimerRef.current = null;
-        }
-        stream.getTracks().forEach((track) => track.stop());
-        setIsRecordingVoice(false);
-        const blob = new Blob(recordChunksRef.current, {
-          type: recorder.mimeType || 'audio/webm',
-        });
-        if (blob.size > 0) {
-          const duration = Math.max(
-            1,
-            Math.round((Date.now() - recordingStartedAtRef.current) / 1000)
-          );
-          void enrollVoiceBlob(
-            blob,
-            'recorded',
-            `owner-voice-${Date.now()}.webm`,
-            duration
-          );
-        }
-      };
-
-      recorder.start();
-    } catch {
-      setIsRecordingVoice(false);
-      setVoiceErrorMsg(
-        'Microphone permission denied or unavailable. You can upload an audio file instead.'
-      );
-    }
+    setIsRecordingVoice(false);
+    setRecordingSec(0);
+    setVoiceStatusMsg(null);
+    setVoiceErrorMsg('Microphone recording and audio features are currently disabled.');
   }
 
   function handleStopRecordingVoice() {
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-      recorderRef.current.stop();
-    }
+    setIsRecordingVoice(false);
   }
 
   function handleVoiceFileSelected(e: ChangeEvent<HTMLInputElement>) {
@@ -350,25 +278,8 @@ export function CobraMillionDollarPanel({
   }
 
   function handlePreviewOwnerVoice() {
-    const src = sessionPreviewUrl || ownerVoiceProfile?.sampleDataUrl;
-    if (src) {
-      const audio = new Audio(src);
-      void audio.play().catch(() => {
-        void voiceAdapter.speak({
-          text: `Assalam-o-Alaikum, this is Baba AI using the Owner voice profile for ${ownerEmail}.`,
-          ownerEmail,
-          profile: ownerVoiceProfile,
-          enabled: true,
-        });
-      });
-      return;
-    }
-    void voiceAdapter.speak({
-      text: `Assalam-o-Alaikum, this is Baba AI using the Owner voice profile for ${ownerEmail}.`,
-      ownerEmail,
-      profile: ownerVoiceProfile,
-      enabled: true,
-    });
+    setVoiceErrorMsg(null);
+    setVoiceStatusMsg('Audio playback and voice synthesis are currently disabled.');
   }
 
   function handleDoneAndStartCall() {

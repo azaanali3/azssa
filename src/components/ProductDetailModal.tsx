@@ -87,7 +87,7 @@ export function ProductDetailModal({
       role="dialog"
       aria-modal="true"
       aria-label={product.title}
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end md:items-center justify-center md:p-6 overflow-hidden"
+      className="fixed inset-0 z-50 bg-white/80 backdrop-blur-sm flex items-end md:items-center justify-center md:p-6 overflow-hidden"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

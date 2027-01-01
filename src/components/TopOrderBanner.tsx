@@ -198,7 +198,7 @@ export function NotificationsDrawer({
       aria-modal="true"
       aria-label="Order Duty Notifications"
       data-testid="notifications-drawer"
-      className="fixed inset-0 z-[65] bg-black/50 backdrop-blur-xs flex justify-end"
+      className="fixed inset-0 z-[65] bg-white/80 backdrop-blur-sm flex justify-end"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

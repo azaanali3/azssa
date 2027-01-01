@@ -145,7 +145,7 @@ export function CartCheckoutDrawer({
       role="dialog"
       aria-modal="true"
       aria-label="Shopping cart and checkout"
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex justify-end"
+      className="fixed inset-0 z-50 bg-white/80 backdrop-blur-sm flex justify-end"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

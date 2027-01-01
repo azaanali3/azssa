@@ -63,7 +63,7 @@ export function PWAInstallButton() {
             role="dialog"
             aria-modal="true"
             aria-label="Install Big Bazaar on iPhone or iPad"
-            className="fixed inset-0 z-[80] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+            className="fixed inset-0 z-[80] bg-white/80 backdrop-blur-sm flex items-center justify-center p-4"
             onClick={(e) => {
               if (e.target === e.currentTarget) setShowIOSGuide(false);
             }}

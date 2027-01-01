@@ -12,7 +12,7 @@
  *   substituting random generic staff personas).
  */
 
-import { isSpeechSupported, speakTextSafe, stopSpeechSafe } from './speech';
+import { stopSpeechSafe } from './speech';
 
 export type VoiceSynthesisMode = 'server_voice_api' | 'owner_profile_browser_fallback';
 
@@ -168,89 +168,10 @@ export function createVoiceSynthesisAdapter(): VoiceSynthesisAdapter {
     },
 
     async speak(options: SpeakWithOwnerVoiceOptions): Promise<VoiceSynthesisResult> {
-      const {
-        text,
-        ownerEmail,
-        profile,
-        enabled = true,
-        lang = 'en-US',
-        onEnd,
-        onError,
-      } = options;
+      const { ownerEmail, profile, onEnd } = options;
 
       stopActiveVoiceAudio();
       const providerLabel = getVoiceProviderDisplayLabel(ownerEmail);
-
-      if (!enabled || !text.trim()) {
-        onEnd?.();
-        return {
-          mode,
-          usedOwnerProfileId: profile?.profileId ?? null,
-          voiceProviderLabel: providerLabel,
-          playedAudio: false,
-        };
-      }
-
-      // 1. Try server-side Owner voice synthesis API when configured & enrolled
-      if (endpointConfigured && profile) {
-        try {
-          const res = await fetch(`${baseUrl}/api/voice/synthesize`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              profileId: profile.profileId,
-              ownerEmail: profile.ownerEmail,
-              text,
-              lang,
-            }),
-          });
-          if (res.ok) {
-            const blob = await res.blob();
-            const url = URL.createObjectURL(blob);
-            const audio = new Audio(url);
-            activeAudioEl = audio;
-            audio.onended = () => {
-              URL.revokeObjectURL(url);
-              if (activeAudioEl === audio) activeAudioEl = null;
-              onEnd?.();
-            };
-            audio.onerror = () => {
-              URL.revokeObjectURL(url);
-              if (activeAudioEl === audio) activeAudioEl = null;
-              onError?.();
-            };
-            await audio.play();
-            return {
-              mode: 'server_voice_api',
-              usedOwnerProfileId: profile.profileId,
-              voiceProviderLabel: providerLabel,
-              playedAudio: true,
-            };
-          }
-        } catch {
-          // Fall back cleanly to calibrated browser synthesis below
-        }
-      }
-
-      // 2. Browser fallback calibrated to the Owner's enrolled voice profile
-      if (isSpeechSupported()) {
-        speakTextSafe(text, {
-          enabled: true,
-          lang,
-          rate: profile?.rate ?? 0.96,
-          pitch: profile?.pitch ?? 0.94,
-          preferNatural: false,
-          onEnd,
-          onError,
-        });
-        return {
-          mode: 'owner_profile_browser_fallback',
-          usedOwnerProfileId: profile?.profileId ?? null,
-          voiceProviderLabel: providerLabel,
-          playedAudio: true,
-        };
-      }
-
       onEnd?.();
       return {
         mode: 'owner_profile_browser_fallback',

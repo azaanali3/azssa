@@ -51,7 +51,7 @@ export function TeamInviteErrorModal({
       aria-modal="true"
       aria-label="Team Invite Status"
       data-testid="team-invite-error-modal"
-      className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-[80] bg-white/80 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div className="bg-white rounded-2xl border-2 border-[#DC2626]/30 shadow-2xl max-w-md w-full overflow-hidden">
         <div

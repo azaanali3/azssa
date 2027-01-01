@@ -96,7 +96,7 @@ export function FullOrderDetailsModal({
       aria-modal="true"
       aria-label="Full Order Details"
       data-testid="full-order-details-modal"
-      className="fixed inset-0 z-[68] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-[68] bg-white/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

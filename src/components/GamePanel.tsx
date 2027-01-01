@@ -76,29 +76,8 @@ function formatCountdown(ms: number): string {
   return [hrs, mins, secs].map((n) => String(n).padStart(2, '0')).join(':');
 }
 
-function playBeep(freq: number, durationMs: number, enabled: boolean) {
-  if (!enabled) return;
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = freq;
-    gain.gain.value = 0.04;
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    window.setTimeout(() => {
-      osc.stop();
-      ctx.close().catch(() => {});
-    }, durationMs);
-  } catch {
-    // Ignore audio context errors on restricted browsers
-  }
+function playBeep(_freq: number, _durationMs: number, _enabled: boolean) {
+  // Audio effects disabled
 }
 
 export function GamePanel({
